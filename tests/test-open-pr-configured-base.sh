@@ -27,6 +27,7 @@ git -C "$TMP/repo" switch -q main
 cat > "$TMP/bin/gh" <<GH
 #!/usr/bin/env bash
 printf '%s\n' "\$@" > "$TMP/gh-args"
+while [ \$# -gt 0 ]; do [ "\$1" = --body-file ] && cp "\$2" "$TMP/gh-body"; shift; done
 echo https://github.com/example/repo/pull/1
 GH
 chmod +x "$TMP/bin/gh"
@@ -54,5 +55,10 @@ NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" \
 [ -f "$TMP/gh-args" ] || { echo "open_pr never called gh" >&2; exit 1; }
 [ "$(grep -A1 -x -- --base "$TMP/gh-args" | tail -1)" = develop ] \
   || { echo "the PR must target the configured base branch, not a commit" >&2; cat "$TMP/gh-args" >&2; exit 1; }
+
+# Title and body are rendered before the secret scan (ADR 0049) and sent as rendered.
+[[ "$(grep -A1 -x -- --title "$TMP/gh-args" | tail -1)" == "nightshift: "* ]] \
+  || { echo "the PR title is not the rendered one" >&2; cat "$TMP/gh-args" >&2; exit 1; }
+grep -q "Opened by nightshift" "$TMP/gh-body" || { echo "the PR body is not the rendered one" >&2; exit 1; }
 
 echo "test-open-pr-configured-base: ok"
