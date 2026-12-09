@@ -78,7 +78,8 @@ impossible. Severity depends on credentials, group memberships, and remote CI be
 Claude's reads can reach credentials and environment files readable by the host account. Anything
 read may enter the model provider's context. A malicious finding can also persuade Fix to copy a
 secret into a tracked file. The runner then pushes it before a human reviews the branch. The
-pre-push hook validates refs, not content; branch deletion cannot undo disclosure. See M1–M3.
+pre-push hook validates refs, not content; branch deletion cannot undo disclosure. A scan before
+the push blocks credentials with a known shape (M3); other secrets still pass. See M1–M3.
 
 ### R2 — Privileged account <a id="r2"></a>
 
@@ -185,7 +186,7 @@ trusted runner code, and configured read-only binds remain in the trust base. Se
 | --- | --- | --- |
 | <a id="m1"></a>M1 | Dedicated unprivileged service account without Docker, administrative groups, or unrelated service secrets | Deployment recommendation; highest priority |
 | <a id="m2"></a>M2 | OS filesystem and endpoint-restricted network sandbox around every agent, exposing only required inputs and model credentials | Partial. The gate and Codex have filesystem confinement. Full agent isolation remains open. |
-| <a id="m3"></a>M3 | Scan pushed diff content for secrets before disclosure | Open |
+| <a id="m3"></a>M3 | Scan pushed diff content for secrets before disclosure | Partial: commit message and added lines are scanned for shaped credentials before every push ([ADR 0049](../adr/0049-a-push-waits-for-a-secret-scan.md)); unshaped secrets pass |
 | <a id="m4"></a>M4 | Halt on anomalies and repeated unsafe behavior | Proposed in [autonomy-and-shutoff.md](autonomy-and-shutoff.md) |
 | <a id="m5"></a>M5 | Re-verify tool-hook contracts against supported CLI versions | Ongoing compatibility responsibility |
 | <a id="n1"></a>N1 | Deny writes outside the worktree after resolving traversal, symlinks, and prefix siblings | Implemented Claude guard; adapter equivalents described above |

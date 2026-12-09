@@ -116,8 +116,9 @@ The review/fix pipeline, mock adapter, ledger, scheduler, and sandboxed gate are
 Models can miss defects or introduce regressions. Review the branch and its evidence before merging.
 
 The gate sandbox executes candidate code without the host home or credentials and fails closed
-when bubblewrap is unavailable. Agent reads can reach files accessible to the host account. Branch confinement does not
-scan pushed content for secrets. Use a dedicated unprivileged account and read the
+when bubblewrap is unavailable. Agent reads can reach files accessible to the host account. A scan
+before each push blocks credentials with a known shape; other secrets can still be pushed. Use a
+dedicated unprivileged account and read the
 [threat model](docs/design/risk-analysis.md) before unattended operation.
 
 The rulebook parser supports a documented block-style YAML subset, not arbitrary YAML.

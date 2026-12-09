@@ -40,8 +40,8 @@ TERMINAL_VERDICTS = frozenset(TERMINAL_VERDICT_ORDER)
 MERGE_RATE_VERDICT_ORDER = ("merged", "dropped")
 MERGE_RATE_VERDICTS = frozenset(MERGE_RATE_VERDICT_ORDER)
 # What the digest lists under "Considered but not shipped".
-CONSIDERED_OUTCOMES = ("abandoned", "push-failed", "commit-failed", "tests-failed",
-                       "gate-blocked", "worktree-tampered", "stage-failed")
+CONSIDERED_OUTCOMES = ("abandoned", "push-failed", "secret-blocked", "commit-failed",
+                       "tests-failed", "gate-blocked", "worktree-tampered", "stage-failed")
 # The outcomes that count as one pass of a lens (ADR 0015, ADR 0039).
 PASS_OUTCOMES = ("empty", "finding", "shipped", "abandoned")
 # What `harvest.sh verdict` accepts, in the order its usage text lists them.
