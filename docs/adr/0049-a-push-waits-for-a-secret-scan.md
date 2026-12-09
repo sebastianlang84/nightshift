@@ -17,17 +17,24 @@ installed on the host.
 
 **Finalize scans the commit it is about to push and pushes only a clean one.**
 
-- Input: `git show --text -U0 --format=%B` of the commit, i.e. the message, which also becomes the
-  PR body, and every added line, binary files included as text. Removed lines and diff headers are
-  not disclosed by the push and are skipped.
+- Input: every commit the push sends, that is each commit not on an `origin/*` ref (at most 50; more
+  fails the scan). Per commit: the message (read on its own, so a quoted diff in it cannot end the
+  scan), the paths it adds or changes, and each added line against its first parent, binary files
+  included as text. With pull requests on, their title and body text (summary, claim, how to
+  verify, the reviewer's evidence) is scanned too.
+- The diff is read hunk by hunk with the counts from each `@@` line, and lines are split on `\n`
+  only, so crafted content (`++ `, form feeds, a lone `\r`) cannot pass as a header or lose its `+`.
+- A match that also stands on a line the same commit removes was already in the base: it is no new
+  disclosure and does not count. A fix next to a fixture's test key therefore still ships.
 - `lib/secret_scan.py` matches fixed shapes only: private key blocks and the token formats of AWS,
   GitHub, Anthropic, OpenAI, OpenRouter, Slack, Google and Telegram. A shaped match is almost never a
   false alarm.
 - A hit, or a scan that cannot run, blocks the push. The commit and its local branch are removed,
   the ledger gets a `secret-blocked` row, the digest lists it under "Considered but not shipped",
-  and the log names file, line and kind, never the matched text.
-- `secret-blocked` does not latch the finding: a later night may try a fix that does not carry the
-  credential.
+  and the log names commit, file, line and kind, never the matched text. A path that itself matches
+  is shown as `(path of file N)`.
+- `secret-blocked` does not latch the finding: since a key already in the base does not count, a
+  block means the fix itself added one, and a later night may try a fix that does not.
 
 ## Consequences
 
@@ -36,7 +43,7 @@ installed on the host.
   remaining measures stay open: a dedicated service account (M1), an OS sandbox around the agent
   stages (M2), and a forge identity that can push only `nightshift/*` with `main` protected on the
   server.
-- A repository whose own fixtures hold shaped test keys can have a fix blocked when the fix touches
-  such a line; the digest shows it.
+- A fix that moves an existing test key to a new line in another commit, or copies it, is blocked;
+  the digest shows it.
 
 Regression coverage: `tests/test-secret-scan.sh`.

@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
-"""Find credentials in what a push would disclose: the commit message and the added lines.
+"""Find credentials in what a push would disclose (ADR 0049).
 
-Reads `git show --text --format=%B -U0 <sha>` on stdin. Removed lines and diff headers are not
-disclosed by the push, so they are skipped. Only formats with a fixed shape are matched (private
-key blocks and the token prefixes of the providers this host uses), so a hit is almost never a
-false alarm; a secret without such a shape (a bare password in a .env file) passes.
+    secret_scan.py REPO SHA [TEXT_FILE...]
 
-Prints one line per hit as `<path>:<line in the new file> <kind>` and never the matched text.
-Exit 0 = clean, 1 = a hit, 2 = the input could not be read.
+Scans every commit the push of SHA sends (those not on any `origin/*` ref, at most MAX_COMMITS):
+its message, the paths it adds or changes, and the lines it adds against its first parent. Each
+TEXT_FILE (text that leaves the host with the push, such as the pull request's title and body) is
+scanned whole. A match that also stands on a line the same commit removes was already in the
+base, so it is no new disclosure and does not count.
+
+Only formats with a fixed shape are matched (private key blocks and the token prefixes of the
+providers this host uses), so a hit is almost never a false alarm; a secret without such a shape
+(a bare password in a .env file) passes.
+
+Prints one line per hit as `<commit> <place> <kind>` and never the matched text; a path that
+itself matches is shown as `(path of file N)`. Exit 0 = clean, 1 = a hit, 2 = the scan could not
+run (any error, or more than MAX_COMMITS unpushed commits).
 """
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 
+MAX_COMMITS = 50
+END = r"(?![A-Za-z0-9_-])"
 PATTERNS = (
     ("private key block", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
     ("AWS access key id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
@@ -22,55 +33,112 @@ PATTERNS = (
     ("Anthropic API key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{32,}")),
     ("OpenAI API key", re.compile(r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{40,}")),
     ("Slack token", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}")),
-    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
-    ("Telegram bot token", re.compile(r"\b[0-9]{8,10}:AA[A-Za-z0-9_-]{33}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}" + END)),
+    ("Telegram bot token", re.compile(r"\b[0-9]{8,10}:AA[A-Za-z0-9_-]{33}" + END)),
     ("OpenRouter API key", re.compile(r"\bsk-or-v1-[0-9a-f]{64}\b")),
 )
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
-def scan(text: str) -> list[str]:
-    hits = []
-    path, line = "(message)", 0
-    in_diff = False
-    for raw in text.splitlines():
-        if raw.startswith("diff --git "):
-            in_diff, path, line = True, "?", 0
+def lines(data: bytes) -> list[str]:
+    """Split on newline only: str.splitlines() also splits on \\r, \\f and other separators, which
+    would cut an added line in two and drop the tail's `+`."""
+    out = data.decode("utf-8", errors="replace").split("\n")
+    if out and out[-1] == "":
+        out.pop()
+    return [s[:-1] if s.endswith("\r") else s for s in out]
+
+
+def matches(text: str):
+    for kind, rx in PATTERNS:
+        for m in rx.finditer(text):
+            yield kind, m.group(0)
+
+
+def scan_text(text_lines: list[str], label: str) -> list[str]:
+    return [f"{label}:{n} {kind}" for n, s in enumerate(text_lines, 1) for kind, _ in matches(s)]
+
+
+def parse_diff(diff: list[str]) -> tuple[list[tuple[str, int, str]], set[str]]:
+    """(path, line, content) for each added line, and the text of all removed lines. Header lines
+    are only read outside a hunk; inside one, exactly the counts from its `@@` line are consumed."""
+    added, removed = [], []
+    path, line, old_left, new_left = "?", 0, 0, 0
+    for raw in diff:
+        if old_left or new_left:
+            if raw.startswith("\\"):          # "\ No newline at end of file"
+                continue
+            if raw.startswith("-") and old_left:
+                removed.append(raw[1:]); old_left -= 1
+            elif raw.startswith("+") and new_left:
+                added.append((path, line, raw[1:])); line += 1; new_left -= 1
+            else:
+                raise ValueError("diff hunk does not match its header")
             continue
-        if in_diff:
-            if raw.startswith("+++ "):
-                path = raw[6:] if raw.startswith("+++ b/") else raw[4:]
-                continue
-            if raw.startswith(("--- ", "index ", "new file", "deleted file", "old mode", "new mode",
-                               "similarity", "rename ", "copy ", "Binary files")):
-                continue
-            m = HUNK.match(raw)
-            if m:
-                line = int(m.group(1))
-                continue
-            if not raw.startswith("+"):
-                continue
-            content, where = raw[1:], f"{path}:{line}"
-            line += 1
-        else:
-            line += 1
-            content, where = raw, f"{path}:{line}"
-        for kind, rx in PATTERNS:
-            if rx.search(content):
-                hits.append(f"{where} {kind}")
+        m = HUNK.match(raw)
+        if m:
+            old_left = int(m.group(1)) if m.group(1) is not None else 1
+            line = int(m.group(2))
+            new_left = int(m.group(3)) if m.group(3) is not None else 1
+        elif raw.startswith("diff --git "):
+            path = "?"
+        elif raw.startswith("+++ "):
+            p = raw[4:].strip('"')
+            path = p[2:] if p.startswith("b/") else p
+    return added, {s for s in removed}
+
+
+def git(repo: str, *args: str) -> bytes:
+    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
+
+
+def scan_commit(repo: str, sha: str) -> list[str]:
+    short = sha[:12]
+    parents = git(repo, "rev-list", "--parents", "-n1", sha).decode().split()[1:]
+    parent = parents[0] if parents else EMPTY_TREE
+    hits = [f"{short} {h}" for h in
+            scan_text(lines(git(repo, "log", "-1", "--format=%B", sha)), "(message)")]
+    paths = git(repo, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
+                parent, sha).decode("utf-8", errors="replace").split("\0")
+    flagged = set()
+    for n, p in enumerate((p for p in paths if p), 1):
+        for kind, _ in matches(p):
+            flagged.add(p)
+            hits.append(f"{short} (path of file {n}) {kind}")
+    diff = git(repo, "diff", "--text", "--no-color", "--no-ext-diff", "--no-renames", "-U0",
+               parent, sha)
+    added, removed = parse_diff(lines(diff))
+    old = "\n".join(removed)
+    for path, n, content in added:
+        where = "(path of a flagged file)" if path in flagged else path
+        for kind, found in matches(content):
+            if found not in old:
+                hits.append(f"{short} {where}:{n} {kind}")
     return hits
 
 
-def main() -> int:
-    try:
-        text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
-    except OSError:
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
-    hits = scan(text)
+    repo, sha, texts = argv[0], argv[1], argv[2:]
+    try:
+        commits = git(repo, "rev-list", sha, "--not", "--remotes=origin").decode().split()
+        if len(commits) > MAX_COMMITS:
+            print(f"{len(commits)} unpushed commits exceed the limit of {MAX_COMMITS}", file=sys.stderr)
+            return 2
+        hits = [h for c in commits for h in scan_commit(repo, c)]
+        for t in texts:
+            with open(t, "rb") as f:
+                hits += [f"(pull request) {h}" for h in scan_text(lines(f.read()), t.rsplit("/", 1)[-1])]
+    except Exception as e:  # noqa: BLE001 — any failure must block, and must say it is not a hit
+        print(f"scan failed: {type(e).__name__}", file=sys.stderr)
+        return 2
     for h in hits:
         print(h)
     return 1 if hits else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

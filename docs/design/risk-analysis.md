@@ -186,7 +186,7 @@ trusted runner code, and configured read-only binds remain in the trust base. Se
 | --- | --- | --- |
 | <a id="m1"></a>M1 | Dedicated unprivileged service account without Docker, administrative groups, or unrelated service secrets | Deployment recommendation; highest priority |
 | <a id="m2"></a>M2 | OS filesystem and endpoint-restricted network sandbox around every agent, exposing only required inputs and model credentials | Partial. The gate and Codex have filesystem confinement. Full agent isolation remains open. |
-| <a id="m3"></a>M3 | Scan pushed diff content for secrets before disclosure | Partial: commit message and added lines are scanned for shaped credentials before every push ([ADR 0049](../adr/0049-a-push-waits-for-a-secret-scan.md)); unshaped secrets pass |
+| <a id="m3"></a>M3 | Scan pushed diff content for secrets before disclosure | Partial: messages, paths and added lines of every pushed commit, and the PR text, are scanned for shaped credentials before every push ([ADR 0049](../adr/0049-a-push-waits-for-a-secret-scan.md)); unshaped secrets pass |
 | <a id="m4"></a>M4 | Halt on anomalies and repeated unsafe behavior | Proposed in [autonomy-and-shutoff.md](autonomy-and-shutoff.md) |
 | <a id="m5"></a>M5 | Re-verify tool-hook contracts against supported CLI versions | Ongoing compatibility responsibility |
 | <a id="n1"></a>N1 | Deny writes outside the worktree after resolving traversal, symlinks, and prefix siblings | Implemented Claude guard; adapter equivalents described above |
@@ -194,7 +194,7 @@ trusted runner code, and configured read-only binds remain in the trust base. Se
 | <a id="n3"></a>N3 | Stage all candidate files for review and preserve reviewed-tree identity through Finalize | Implemented; stronger declared-file-set check remains open |
 | <a id="n4"></a>N4 | Prefer system tool directories; resolve runner tools to trusted absolute paths | System-first PATH implemented; full absolute-path pinning remains open |
 | <a id="n5"></a>N5 | Put lock and worktrees in account-private directories, with mode 0700 | Recommended; shared temporary defaults remain |
-| <a id="n6"></a>N6 | Minimize forge scopes and extend secret scanning to PR text, worknotes, and digests | Operator scope audit required; content scanning remains open |
+| <a id="n6"></a>N6 | Minimize forge scopes and extend secret scanning to PR text, worknotes, and digests | Operator scope audit required; PR text and the worknote (the commit message) are scanned before the push ([ADR 0049](../adr/0049-a-push-waits-for-a-secret-scan.md)); digests are not |
 | <a id="n7"></a>N7 | Describe Git safeguards as ref confinement and defense in depth | Documented here |
 | <a id="n8"></a>N8 | Sandbox tests and setup; fail closed without a usable sandbox; require a gate for branch-fix | Implemented in [ADR 0026](../adr/0026-the-ship-gate-runs-in-a-sandbox.md) and [ADR 0037](../adr/0037-the-fix-stage-starts-from-a-provisioned-worktree.md) |
 

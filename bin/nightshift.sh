@@ -1663,21 +1663,25 @@ $(cat "$id/worknote.md")" >"$id/commit-hook.log" 2>&1 || crc=$?
       || log "  $(basename "$repo"): cleanup warning — local branch remains: $branch"
     return 1
   fi
-  # A push discloses the commit for good; a reviewer and a deleted branch cannot take it back. So the
-  # message and the added lines are scanned for credentials first, and a hit or a failed scan
-  # blocks the push (ADR 0049). The hit names the place and the kind, never the text.
-  local scan_rc=0
-  git -C "$wt" show --text --no-color --no-ext-diff -U0 --format=%B "$sha" >"$id/secret-scan.in" 2>/dev/null \
-    || scan_rc=2
-  [ "$scan_rc" -ne 0 ] || python3 "$NIGHTSHIFT_HOME/lib/secret_scan.py" <"$id/secret-scan.in" >"$id/secret-scan.out" 2>/dev/null \
-    || scan_rc=$?
-  rm -f "$id/secret-scan.in"
+  # A push discloses the commit for good; a reviewer and a deleted branch cannot take it back. So
+  # every commit the push sends (message, paths, added lines) and the pull request's text are
+  # scanned for credentials first, and a hit or a failed scan blocks the push (ADR 0049). The hit
+  # names the place and the kind, never the text.
+  local scan_rc=0 prtext=()
+  if [ "$NIGHTSHIFT_OPEN_PR" = 1 ]; then
+    { jq -r '.summary // "", .claim // "", .verify // ""' "$id/finding.json"
+      jq -r '.evidence // ""' "$id/review.md"; } >"$id/pr-text.txt" 2>/dev/null || true
+    prtext=("$id/pr-text.txt")
+  fi
+  python3 "$NIGHTSHIFT_HOME/lib/secret_scan.py" "$wt" "$sha" ${prtext[@]+"${prtext[@]}"} \
+    >"$id/secret-scan.out" 2>"$id/secret-scan.err" || scan_rc=$?
+  rm -f "$id/pr-text.txt"
   if [ "$scan_rc" -ne 0 ]; then
     if [ "$scan_rc" -eq 1 ]; then
       log "  $(basename "$repo"): secret scan found credentials in the commit — NOT pushed: $branch"
       sed 's/^/    secret: /' "$id/secret-scan.out" >&2 || true
     else
-      log "  $(basename "$repo"): secret scan could not run (rc=$scan_rc) — NOT pushed: $branch"
+      log "  $(basename "$repo"): secret scan could not run (rc=$scan_rc: $(head -n1 "$id/secret-scan.err" 2>/dev/null | cut -c1-200)) — NOT pushed: $branch"
     fi
     ledger_append "$(basename "$id")" "$repo" "$fp" "" "" "secret-blocked" "$summary" "" "" "$verif" "$dim" "$type" "$csig"
     git -C "$wt" ${hookargs[@]+"${hookargs[@]}"} checkout -q --detach >/dev/null 2>&1 || true
@@ -1685,7 +1689,7 @@ $(cat "$id/worknote.md")" >"$id/commit-hook.log" 2>&1 || crc=$?
       || log "  $(basename "$repo"): cleanup warning — local branch remains: $branch"
     return 1
   fi
-  rm -f "$id/secret-scan.out"
+  rm -f "$id/secret-scan.out" "$id/secret-scan.err"
   # Layer 1 hook active for THIS push only (-c), never persisted to the repo config.
   if ! git -c core.hooksPath="$HOOKS_DIR" -C "$wt" push -q origin "$sha:refs/heads/$branch"; then
     log "  $(basename "$repo"): push failed — not shipped: $branch"
