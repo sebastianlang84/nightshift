@@ -180,6 +180,7 @@ assert out_of("empty-rate") == (0, (
     "- perf: passes 5 · nothing found 5 (100%)\n- tests: passes 1 · nothing found 0 (0%)\n"))
 # Grouped by each shipped row's own value; jq orders "—" after ASCII names.
 assert out_of("merge-rate") == (0, (
+    "\n## Merge-rate by repo (all-time)\n- a: shipped 1 · merged 1 · dropped 0 · rate 100%\n"
     "\n## Merge-rate by dimension (all-time)\n- docs: shipped 1 · merged 1 · dropped 0 · rate 100%\n"
     "- tests: shipped 1 · merged 1 · dropped 0 · rate 100%\n"
     "\n## Merge-rate by verifiability (all-time)\n- —: shipped 1 · merged 1 · dropped 0 · rate 100%\n"

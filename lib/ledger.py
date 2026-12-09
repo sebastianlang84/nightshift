@@ -33,7 +33,7 @@ import os
 import re
 import sys
 from collections import Counter
-from os.path import basename
+from os.path import basename, realpath
 
 TERMINAL_VERDICT_ORDER = ("merged", "dropped", "resolved", "wontfix")
 TERMINAL_VERDICTS = frozenset(TERMINAL_VERDICT_ORDER)
@@ -774,8 +774,9 @@ def empty_rate(rows):
     return "\n## Nothing found, by dimension (all-time)\n" + "\n".join(lines)
 
 
-MERGE_RATE_SLICES = (("dimension", "dimension"), ("verifiability", "verifiability"),
-                     ("proof", "proof"), ("type", "finding type"))
+MERGE_RATE_SLICES = (("repo", "repo"), ("dimension", "dimension"),
+                     ("verifiability", "verifiability"), ("proof", "proof"),
+                     ("type", "finding type"))
 
 
 def merge_rate_sections(rows):
@@ -784,6 +785,8 @@ def merge_rate_sections(rows):
     verdict. jq built all four before printing any, so this is all or nothing too."""
     v = _verdict_index(rows, MERGE_RATE_VERDICT_ORDER)
     shipped = _shipped_branch_rows(rows)
+    # The repo slice shows checkout names; a path stays only where two checkouts share a name.
+    names = repo_labels({r.get("repo") for r in shipped if isinstance(r.get("repo"), str)})
     sections = []
     for key, name in MERGE_RATE_SLICES:
         lines = []
@@ -791,11 +794,56 @@ def merge_rate_sections(rows):
             br = unique([{"repo": r.get("repo"), "branch": r.get("branch")} for r in g])
             verdicts = [_verdict_of(v, b["repo"], b["branch"]) for b in br]
             m, d = verdicts.count("merged"), verdicts.count("dropped")
-            lines.append(f"- {tostring(alt(g[0].get(key), '—'))}: shipped {len(br)} · merged {m}"
+            value = alt(g[0].get(key), "—")
+            label = names.get(value, value) if key == "repo" and isinstance(value, str) else value
+            lines.append(f"- {tostring(label)}: shipped {len(br)} · merged {m}"
                          f" · dropped {d}" + (f" · rate {_percent(m, m + d)}%" if m + d > 0 else ""))
         if lines:
             sections.append(f"\n## Merge-rate by {name} (all-time)\n" + "\n".join(lines))
     return sections
+
+
+MERGE_SOURCE_LABELS = (("manual", "a human verdict"), ("merge-job", "the merge job"),
+                       ("reconcile", "found in git, merger not recorded"),
+                       ("", "no source recorded"))
+
+
+def merge_job_merged(path):
+    """(repo, branch) pairs the external merge job (ADR 0040) records as merged; its state maps
+    "repo<TAB>branch" to {"result": ...}. A missing or unreadable file attributes nothing."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    pairs = set()
+    if isinstance(state, dict):
+        for key, value in state.items():
+            if isinstance(value, dict) and value.get("result") == "merged" and "\t" in key:
+                repo, branch = key.split("\t", 1)
+                pairs.add((realpath(repo), branch))
+    return pairs
+
+
+def merge_sources(rows, merge_state=""):
+    """Who merged: the source of each shipped branch's latest `merged` verdict. A verdict written
+    without a source counts for the merge job when its state names the branch as merged by it."""
+    job = merge_job_merged(merge_state) if merge_state else set()
+    v = _verdict_index(rows, MERGE_RATE_VERDICT_ORDER)
+    counts = Counter()
+    for b in unique([{"repo": r.get("repo"), "branch": r.get("branch")}
+                     for r in _shipped_branch_rows(rows)]):
+        row = v.get(dumps([b["repo"], b["branch"]]))
+        if field(row, "verdict") != "merged":
+            continue
+        src = row.get("source") if isinstance(row.get("source"), str) else ""
+        if not src and isinstance(b["repo"], str) and (realpath(b["repo"]), b["branch"]) in job:
+            src = "merge-job"
+        counts[src if src in dict(MERGE_SOURCE_LABELS) else ""] += 1
+    if not counts:
+        return None
+    return ("\n## Merges by source (all-time)\n" + "\n".join(
+        f"- {label}: {counts[key]}" for key, label in MERGE_SOURCE_LABELS if counts[key]))
 
 
 def digest_open_findings(rows):
@@ -1146,7 +1194,8 @@ digest sections (markdown lines; nothing when the section is empty):
   harvest-scoreboard                 the all-time shipped/merged/dropped/open line
   exclusion-suggestions              (repo, dimension) with 3 consecutive out-of-scope passes
   empty-rate                         passes and empty passes per dimension
-  merge-rate                         merge-rate by dimension, verifiability, proof, finding type
+  merge-rate                         merge-rate by repo, dimension, verifiability, proof, finding type
+  merge-sources [MERGE_STATE]        who merged: the source of each latest `merged` verdict
   open-findings-digest               open findings of all nights (an empty line when none)
 runner questions:
   fingerprint-suppressed REPO FP CODE_SIG OUTCOMES_JSON
@@ -1276,6 +1325,8 @@ def main(argv):
         "exclusion-suggestions": lambda rows: _lines(filter(None, [exclusion_suggestions(rows)])),
         "empty-rate": lambda rows: _lines(filter(None, [empty_rate(rows)])),
         "merge-rate": lambda rows: _lines(merge_rate_sections(rows)),
+        "merge-sources": lambda rows: _lines(
+            x for x in [merge_sources(rows, (args + [""])[0])] if x is not None),
         "open-findings-digest": lambda rows: _out(digest_open_findings(rows) + "\n"),
         "known-work": lambda rows: _out(known_work(rows, (args + [""])[0]) + "\n"),
         "recent-decisions": lambda rows: _out(

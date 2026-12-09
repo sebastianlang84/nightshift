@@ -69,8 +69,9 @@ append_verdict() { # item repo fingerprint branch sha verdict reason [source]
   ledger append-verdict "$(date +%F)" "$(date -Iseconds)" "$@"
 }
 
-# Reconcile one shipped branch -> echo merged|open|dropped|skip (ADR 0016). `skip` means unknown:
-# an errored or blind probe never produces a terminal verdict, so the last one stays (fail closed).
+# Reconcile one shipped branch -> echo "merged|open|dropped|skip<TAB>why" (ADR 0016). `skip` means
+# unknown: an errored or blind probe never produces a terminal verdict, so the last one stays (fail
+# closed). `why` names the evidence and becomes the verdict's reason.
 reconcile() { # repo base branch sha [pr_url]
   local repo="$1" base="$2" branch="$3" sha="$4" pr_url="${5:-}"
   # 1. sha is an ancestor of base (merge commit / fast-forward); holds after the ref is deleted.
@@ -81,16 +82,16 @@ reconcile() { # repo base branch sha [pr_url]
     # Scoped to this rung: a squash/rebase merge is settled by step 2, whoever replayed it.
     if git -C "$repo" cat-file -e "${sha}^{commit}" 2>/dev/null \
        && [ "$(git -C "$repo" log -1 --format=%ae "$sha" 2>/dev/null)" != "$NIGHTSHIFT_COMMIT_EMAIL" ]; then
-      echo dropped; return
+      printf 'dropped\tthe branch carries no nightshift commit\n'; return
     fi
-    echo merged; return
+    printf 'merged\tthe fix commit is in the base\n'; return
   fi
   # 2. the branch's one-commit patch already landed in base (squash / rebase merge, ADR 0011).
   #    Needs the sha as a real local object; a gc'd sha falls through to the PR probe below,
   #    never to 'dropped' on a can't-evaluate. `git cherry` marks a patch-equal commit "- <sha>".
   if git -C "$repo" cat-file -e "${sha}^{commit}" 2>/dev/null \
      && git -C "$repo" cherry "$base" "$sha" 2>/dev/null | grep -q '^- '; then
-    echo merged; return
+    printf 'merged\tan equal patch is in the base (squash or rebase merge)\n'; return
   fi
   # 3. authoritative PR state — covers a gc'd sha the local tests could not evaluate. Optional:
   #    only when the shipped row carried a pr_url and `gh` is available/authenticated.
@@ -98,23 +99,23 @@ reconcile() { # repo base branch sha [pr_url]
     local st
     st="$(gh pr view "$pr_url" --json state -q .state 2>/dev/null)" || st=""
     case "$st" in
-      MERGED) echo merged; return ;;
-      CLOSED) echo dropped; return ;;
-      OPEN)   echo open;   return ;;
+      MERGED) printf 'merged\tthe pull request was merged\n'; return ;;
+      CLOSED) printf 'dropped\tthe pull request was closed unmerged\n'; return ;;
+      OPEN)   printf 'open\tthe pull request is open\n'; return ;;
     esac
   fi
   # Without the shipped object or resolving PR evidence, a deleted ref cannot distinguish
   # a squash/rebase merge from a drop. Preserve the last verdict (ADR 0016).
   if ! git -C "$repo" cat-file -e "${sha}^{commit}" 2>/dev/null; then
-    echo skip; return
+    printf 'skip\tthe fix commit is gone\n'; return
   fi
   # 4/5. ref on origin -> open; ref gone -> dropped; a failed probe -> skip. `|| rc=$?`, not
   #      `; rc=$?`: under `set -e` a failing substitution in a bare assignment aborts harvest there.
   local refs rc=0
   refs="$(git -C "$repo" ls-remote --heads origin "$branch" 2>/dev/null)" || rc=$?
-  [ "$rc" -ne 0 ] && { echo skip; return; }
-  [ -n "$refs" ] && { echo open; return; }
-  echo dropped
+  [ "$rc" -ne 0 ] && { printf 'skip\torigin could not be read\n'; return; }
+  [ -n "$refs" ] && { printf 'open\tthe branch is still on origin\n'; return; }
+  printf 'dropped\tthe branch was deleted without its fix in the base\n'
 }
 
 # Adopt an orphan (ADR 0018): synthesize its lost `shipped` row so the branch re-enters reconcile.
@@ -397,6 +398,14 @@ esac
 # prefetch each repo once
 declare -A RECONCILE_BASE=()
 
+# Branches the external merge job (ADR 0040) records as merged, keyed like LAST_VERDICT. Its state
+# is optional; a missing or unreadable file attributes nothing to it.
+declare -A MERGE_JOB_MERGED=()
+MERGE_STATE="${NIGHTSHIFT_MERGE_STATE:-$HOME/.agents/state/nightshift-merge/state.json}"
+while IFS=$'\t' read -r _r _b; do
+  [ -n "$_r" ] && [ -n "$_b" ] && MERGE_JOB_MERGED["$(repo_id "$_r")"$'\x1f'"$_b"]=1
+done < <(jq -r 'to_entries[] | select(.value.result? == "merged") | .key' "$MERGE_STATE" 2>/dev/null || true)
+
 # Latest verdict+source per repo+branch in ONE ledger pass (last_verdict_meta per branch would be
 # quadratic). Keyed by repo AND branch: branch names are repo-local. Lines come in jq's group_by
 # order, so when two raw repo strings share one realpath the later line wins.
@@ -429,7 +438,7 @@ while IFS=$'\x1f' read -r item repo fp branch sha pr_url; do
       "${was:-—}" "skip" "(origin branches or base unknown — fail closed)"
     continue
   fi
-  now=$(reconcile "$repo" "$base" "$branch" "$sha" "$pr_url")
+  IFS=$'\t' read -r now why < <(reconcile "$repo" "$base" "$branch" "$sha" "$pr_url") || true
   # A probe that could not decide (skip) leaves the recorded verdict untouched.
   if [ "$now" = skip ]; then
     printf '%-28s %-46s %-8s -> %-8s %s\n' "$(basename "$repo")" "$branch" "${was:-—}" "skip" "(probe failed — fail closed)"
@@ -450,7 +459,11 @@ while IFS=$'\x1f' read -r item repo fp branch sha pr_url; do
   # 'open' is the implicit default: an undecided branch with no prior verdict writes no row.
   if [ "$now" != "$was" ] && ! { [ "$now" = open ] && [ -z "$was" ]; }; then
     mark="*"
-    if [ "$DRYRUN" -eq 0 ]; then append_verdict "$item" "$repo" "$fp" "$branch" "$sha" "$now" ""; fi
+    # Source: the external merge job (ADR 0040) when its state records this branch as merged by it,
+    # else reconcile — git shows that it landed, not who merged it.
+    src=reconcile
+    [ "$now" = merged ] && [ -n "${MERGE_JOB_MERGED[$verdict_key]+set}" ] && src=merge-job
+    if [ "$DRYRUN" -eq 0 ]; then append_verdict "$item" "$repo" "$fp" "$branch" "$sha" "$now" "$why" "$src"; fi
     changed=$((changed + 1))
   fi
   printf '%-28s %-46s %-8s -> %-8s %s\n' "$(basename "$repo")" "$branch" "${was:-—}" "$now" "$mark"

@@ -13,6 +13,8 @@ unset GIT_CONFIG_COUNT
 #   gone      sha unknown to the repo             -> unknown
 #   renamed   file moved unchanged in time        -> held (the lines moved with it)
 #   unmerged  its merge commit reverted (-m 1)    -> reverted
+#   squashed  replayed on main as a new commit    -> held, measured on the replay (patch-id)
+#   mixed     squashed together with other lines  -> unknown (no equal patch in the base)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d "$ROOT/.test-survival.XXXXXX")"
@@ -26,7 +28,7 @@ commit() { # days-ago message
   GIT_AUTHOR_DATE="$(day "$1")" GIT_COMMITTER_DATE="$(day "$1")" \
     git -C "$R" -c user.name=t -c user.email=t@l commit -qam "$2"
 }
-for f in held reworked reverted removed late fresh other renamed unmerged; do printf 'base of %s\n' "$f" > "$R/$f.txt"; done
+for f in held reworked reverted removed late fresh other renamed unmerged squashed mixed; do printf 'base of %s\n' "$f" > "$R/$f.txt"; done
 git -C "$R" add -A; commit 100 base
 for f in held reworked reverted removed late renamed; do printf '%s one\n%s two\n%s three\n%s four\n' $f $f $f $f >> "$R/$f.txt"; commit 90 "fix $f"; done
 # A fix that arrives through a merge commit, as the merge job lands them.
@@ -36,8 +38,18 @@ git -C "$R" checkout -q main
 echo y >> "$R/other.txt"; commit 90 "main moves"
 GIT_AUTHOR_DATE="$(day 90)" GIT_COMMITTER_DATE="$(day 90)" \
   git -C "$R" -c user.name=t -c user.email=t@l merge -q --no-ff -m "merge side" side
+# Squash merges: the fix commits stay on their own branches; main gets new commits instead.
+for f in squashed mixed; do
+  git -C "$R" checkout -q -b "sq-$f" main
+  printf 'one\ntwo\nthree\nfour\n' >> "$R/$f.txt"; commit 90 "fix $f"
+  git -C "$R" checkout -q main
+done
+echo z >> "$R/other.txt"; commit 90 "main moves again"
+GIT_AUTHOR_DATE="$(day 90)" GIT_COMMITTER_DATE="$(day 90)" \
+  git -C "$R" -c user.name=t -c user.email=t@l cherry-pick "$(git -C "$R" rev-parse sq-squashed)" >/dev/null
+printf 'one\ntwo\nthree\nfour\nfive\n' >> "$R/mixed.txt"; commit 90 "squash mixed with more"
 printf 'one\ntwo\n' >> "$R/fresh.txt"; commit 5 "fix fresh"
-sha() { git -C "$R" log --format=%H -1 --grep="^fix $1\$"; }
+sha() { git -C "$R" log --all --format=%H -1 --grep="^fix $1\$"; }
 
 echo x >> "$R/other.txt"; commit 80 unrelated
 sed -i 's/two/TWO/; s/three/THREE/; s/four/FOUR/' "$R/reworked.txt"; commit 80 rework
@@ -54,7 +66,7 @@ GIT_AUTHOR_DATE="$(day 80)" GIT_COMMITTER_DATE="$(day 80)" git -C "$R" -c user.n
 sed -i 's/two/TWO/; s/three/THREE/; s/four/FOUR/' "$R/late.txt"; commit 10 "late rewrite"
 
 L="$TMP/ledger.jsonl"
-for f in held reworked reverted removed late renamed unmerged; do
+for f in held reworked reverted removed late renamed unmerged squashed mixed; do
   printf '{"outcome":"verdict","verdict":"merged","item":"i-%s","repo":"%s","sha":"%s","ts":"%s"}\n' \
     "$f" "$R" "$(sha "$f")" "$(day 89)" >> "$L"
 done
@@ -80,8 +92,12 @@ got() { jq -r --arg i "i-$1" '.items[] | select(.item==$i) | [.state, (.held|tos
 [ "$(got gone)" = "unknown null null" ]         || fail "gone: $(got gone)"
 [ "$(got renamed)" = "measured true false" ]    || fail "renamed: $(got renamed)"
 [ "$(got unmerged)" = "measured false true" ]   || fail "unmerged: $(got unmerged)"
+[ "$(got squashed)" = "measured true false" ]   || fail "squashed: $(got squashed)"
+[ "$(jq -r '.items[] | select(.item=="i-squashed") | .landed_as' "$S")" = "$(git -C "$R" log --format=%H -1 --grep='^fix squashed$' main)" ] \
+  || fail "squashed: not measured on its replay in main"
+[ "$(got mixed)" = "unknown null null" ]        || fail "mixed: $(got mixed)"
 [ -z "$(got undone)" ]                          || fail "a dropped item was measured"
-jq -e '.repos.repo | .measured==6 and .held==3 and .reverted==2 and .removed==1 and .pending==1 and .unknown==1' "$S" >/dev/null \
+jq -e '.repos.repo | .measured==7 and .held==4 and .reverted==2 and .removed==1 and .pending==1 and .unknown==2' "$S" >/dev/null \
   || { jq .repos "$S" >&2; fail "summary counts are wrong"; }
 
 # A matured measurement is cached: rewriting history after it does not change it.

@@ -134,7 +134,9 @@ ship "$TMP/repoC" "$BR_C" "$SHA_C"   # first on purpose — see C) above
 ship "$TMP/repoA" "$BR_A" "$SHA_A"
 ship "$TMP/repoB" "$BR_B" "$SHA_B"
 
-PATH="$TMP/bin:$PATH" \
+# The external merge job's state (ADR 0040) names A as merged by it: its verdict carries that source.
+jq -n --arg k "$TMP/repoA"$'\t'"$BR_A" '{($k): {result: "merged", sha: "x"}}' > "$TMP/merge.json"
+PATH="$TMP/bin:$PATH" NIGHTSHIFT_MERGE_STATE="$TMP/merge.json" \
 STATE_DIR="$TMP/state" LEDGER="$LEDGER" RULEBOOK="$TMP/rulebook.yaml" \
   bash "$ROOT/bin/harvest.sh" > "$TMP/harvest.out" 2>&1 \
   || { echo "harvest exited non-zero" >&2; cat "$TMP/harvest.out" >&2; exit 1; }
@@ -144,6 +146,10 @@ countv() { jq -rs --arg b "$1" '[.[]|select(.outcome=="verdict" and .branch==$b)
 
 va="$(lastv "$BR_A")"
 [ "$va" = merged ] || { echo "A: squash-merge should reconcile to 'merged', got '$va'" >&2; cat "$TMP/harvest.out" >&2; exit 1; }
+# Every reconcile verdict names its evidence and who merged (ADR 0048).
+meta="$(jq -rs --arg b "$BR_A" '[.[]|select(.outcome=="verdict" and .branch==$b)]|last|"\(.source)|\(.reason)"' "$LEDGER")"
+[ "$meta" = "merge-job|an equal patch is in the base (squash or rebase merge)" ] \
+  || { echo "A: verdict source/reason wrong: $meta" >&2; exit 1; }
 
 nb="$(countv "$BR_B")"
 [ "$nb" = 0 ] || { echo "B: unreachable remote must write no verdict (fail closed), got $nb: $(jq -rs --arg b "$BR_B" '[.[]|select(.outcome=="verdict" and .branch==$b)]|last|.verdict' "$LEDGER")" >&2; cat "$TMP/harvest.out" >&2; exit 1; }
@@ -180,6 +186,9 @@ grep -qE "$BR_A +merged +-> +skip" "$TMP/harvest-missing.out" \
   || { echo "D: missing commit without PR evidence must report skip" >&2; exit 1; }
 [ "$(lastv "$BR_A-pr-MERGED")" = merged ] && [ "$(lastv "$BR_A-pr-CLOSED")" = dropped ] \
   || { echo "D: authoritative terminal PR states must resolve a missing commit" >&2; exit 1; }
+meta="$(jq -rs --arg b "$BR_A-pr-CLOSED" '[.[]|select(.outcome=="verdict" and .branch==$b)]|last|"\(.source)|\(.reason)"' "$LEDGER")"
+[ "$meta" = "reconcile|the pull request was closed unmerged" ] \
+  || { echo "D: a drop must name its evidence: $meta" >&2; exit 1; }
 [ "$(countv "$BR_A-pr-OPEN")" = 0 ] && grep -qE "$BR_A-pr-OPEN +.*-> +open" "$TMP/harvest-missing.out" \
   || { echo "D: authoritative OPEN must resolve a missing commit without a terminal verdict" >&2; exit 1; }
 [ "$(countv "$BR_A-pr-unavailable")" = 0 ] && grep -qE "$BR_A-pr-unavailable +.*-> +skip" "$TMP/harvest-missing.out" \

@@ -13,9 +13,11 @@ measures what happened to it afterwards, for every item whose latest verdict is 
                that only deletes lines is held unless reverted)
 
 Each fix is measured on the base as it stood WINDOW days (default 30) after the verdict, once that
-much time has passed; until then it is `pending`. A fix whose sha is gone or not contained in the
-base is `unknown`, never guessed. A matured measurement uses a fixed cutoff commit, so it is cached
-in the snapshot and not recomputed.
+much time has passed; until then it is `pending`. A fix whose commit is not in the base is measured
+on the base commit with the same `git patch-id` (a squash or rebase merge of the fix alone; recorded
+as `landed_as`). A fix whose sha is gone, or that landed neither way, is `unknown`, never guessed.
+A matured measurement uses a fixed cutoff commit, so it is cached in the snapshot and not
+recomputed.
 
 Output is a derived snapshot (state/fix-survival.json), like the findings probe beside it.
 
@@ -33,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 
 from ledger import read_rows_skipping_bad, repo_labels, verdict_item_key
 
-SCHEMA_VERSION = 2   # 2: revert detection reads git's own revert line; items carry their base
+SCHEMA_VERSION = 3   # 3: a squash-merged fix is found by patch-id; 2: git's own revert line, base
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -106,6 +108,32 @@ def fate(repo: str, sha: str, cutoff: str, ranges: dict[str, list[tuple[int, int
     return kept, removed
 
 
+def patch_id(repo: str, rev_range: list[str]) -> list[tuple[str, str]]:
+    """(patch-id, commit) for each non-merge commit `git log -p` lists for REV_RANGE."""
+    log = git(repo, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff", "--format=commit %H",
+              *rev_range)
+    if log.returncode != 0 or not log.stdout:
+        return []
+    p = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=log.stdout,
+                       capture_output=True, text=True, errors="replace")
+    return [tuple(line.split()[:2]) for line in p.stdout.splitlines() if len(line.split()) >= 2]
+
+
+def landed_commit(repo: str, sha: str, cutoff: str) -> str | None:
+    """The base commit up to CUTOFF whose patch equals the fix's, or None. A squash of the fix
+    alone keeps its patch; a squash that adds other changes does not, and stays unknown."""
+    own = patch_id(repo, ["-1", sha])
+    if not own:
+        return None
+    since = git(repo, "merge-base", sha, cutoff).stdout.strip()
+    if not since:
+        return None
+    for pid, commit in patch_id(repo, [f"{since}..{cutoff}"]):
+        if pid == own[0][0]:
+            return commit
+    return None
+
+
 # The line `git revert` writes, also for a merge (`..., reversing changes made to ...`).
 REVERTS = re.compile(r"^This reverts commit ([0-9a-f]{7,40})", re.MULTILINE)
 
@@ -145,8 +173,14 @@ def measure(row: dict, base_ref: str | None, window: int, now: datetime) -> dict
         return {**rec, "state": "unknown", "why": "fix commit no longer in the repository"}
     cutoff = git(repo, "rev-list", "-1", "--first-parent", f"--before={due.isoformat()}",
                  base_ref).stdout.strip()
-    if not cutoff or git(repo, "merge-base", "--is-ancestor", sha, cutoff).returncode != 0:
-        return {**rec, "state": "unknown", "why": "fix not contained in the base at the cutoff"}
+    if not cutoff:
+        return {**rec, "state": "unknown", "why": "base has no commit before the cutoff"}
+    if git(repo, "merge-base", "--is-ancestor", sha, cutoff).returncode != 0:
+        landed = landed_commit(repo, sha, cutoff)
+        if not landed:
+            return {**rec, "state": "unknown",
+                    "why": "fix not in the base at the cutoff, nor a commit with its patch"}
+        rec["landed_as"] = sha = landed
     ranges = added_ranges(repo, sha)
     added = sum(c for rs in ranges.values() for _, c in rs)
     kept, removed = fate(repo, sha, cutoff, ranges)

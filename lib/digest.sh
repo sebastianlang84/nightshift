@@ -107,9 +107,11 @@ write_digest() { # made open status [advice]
         | "\(.key) \(.value.held)/\(.value.measured)"
           + (if .value.reverted > 0 then " (\(.value.reverted) reverted)" else "" end)] as $r
       | ([.repos[] | .removed] | add // 0) as $gone
+      | ([.repos[] | .unknown] | add // 0) as $unk
       | select($r | length > 0)
       | "- fixes that held \(.window_days) days after merge: \($r | join(" · "))"
           + (if $gone > 0 then " — \($gone) whose code was later removed are not counted" else "" end)
+          + (if $unk > 0 then " — \($unk) not measurable (`harvest.sh survival` says why)" else "" end)
     ' "$SURVIVAL_SNAPSHOT" 2>/dev/null || true
     # Harvest scoreboard (all-time verdicts). The terminal set comes from lib/ledger.py (ADR 0025):
     # resolved/wontfix count as decided, not open; the merge-rate stays merged/(merged+dropped).
@@ -155,9 +157,11 @@ write_digest() { # made open status [advice]
       done
       [ -n "$contra" ] && printf '\n## Rulebook/recon contradictions (ADR 0015)\n%s' "$contra"
     fi
-    # Merge rate by dimension, verifiability, proof and finding type (ADR 0010): which lenses and
-    # kinds of change humans merge. Empty slices are omitted.
+    # Merge rate by repo, dimension, verifiability, proof and finding type (ADR 0010): where and
+    # which kinds of change are merged. Empty slices are omitted. Then who merged them (ADR 0048).
     [ -f "$LEDGER" ] && ledger merge-rate 2>/dev/null || true
+    [ -f "$LEDGER" ] && ledger merge-sources \
+      "${NIGHTSHIFT_MERGE_STATE:-$HOME/.agents/state/nightshift-merge/state.json}" 2>/dev/null || true
     echo
     # Backpressure ADDS a banner and never replaces the body: at the cap the human needs `## Shipped`
     # to know which branches to harvest (ADR 0004's digest contract).
