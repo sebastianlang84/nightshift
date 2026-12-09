@@ -1984,7 +1984,8 @@ over_budget() { # 0 (true) iff a configured budget is spent
 # protects as the first stdout line. At most one reading per NIGHTSHIFT_USAGE_INTERVAL seconds
 # (default 360, above the 5-minute rate window of the usage endpoint), timed from its return. A read
 # that fails, hangs or prints no number is retried once after NIGHTSHIFT_USAGE_RETRY_DELAY seconds
-# (default 60); a second failure counts as spent: under a cap, unknown usage is no licence.
+# (default 330, also past that window); a second failure counts as spent: under a cap, unknown usage
+# is no licence.
 usage_read() { # -> USAGE_OUT, USAGE_RC, USAGE_ERR
   local errf
   errf="$(mktemp)"
@@ -2129,7 +2130,7 @@ main() {
       return 2
     fi
     USAGE_INTERVAL="${NIGHTSHIFT_USAGE_INTERVAL:-360}"
-    USAGE_RETRY_DELAY="${NIGHTSHIFT_USAGE_RETRY_DELAY:-60}"
+    USAGE_RETRY_DELAY="${NIGHTSHIFT_USAGE_RETRY_DELAY:-330}"
     if ! [[ "$USAGE_INTERVAL" =~ ^[0-9]+$ && "$USAGE_RETRY_DELAY" =~ ^[0-9]+$ ]]; then
       log "NIGHTSHIFT_USAGE_INTERVAL and NIGHTSHIFT_USAGE_RETRY_DELAY must be whole seconds — aborting run"
       return 2
@@ -2406,6 +2407,8 @@ main() {
       # fix-iteration budget instead of opening a second one.
       while :; do
       while [ "$iter" -lt "$fix_cap" ]; do
+        # Every further fix round is a new stage, so the budget is asked again (ADR 0047).
+        if [ "$iter" -gt 0 ] && over_budget; then gate=budget; verdict=""; stop_reason=budget; break; fi
         iter=$((iter + 1))
         # Cleared per ITERATION: only the attempt the loop ends on may classify the item. A stale
         # `fail` would relabel a later `abandon` as `tests-failed` (ADR 0022 §3), which does not
@@ -2476,7 +2479,7 @@ main() {
       if [ "$frc" -eq 4 ] && [ "$retry_ok" -eq 1 ]; then
         hook_retry=1
         # finalize left the outcome to us; the post-loop branch below records it as commit-failed.
-        if over_budget; then gate=budget; verdict=""; break; fi
+        if over_budget; then gate=budget; verdict=""; stop_reason=budget; break; fi
         # ONE Fix run, then one Review and one gate run: the retry never loops back into Fix, so a
         # red suite or a `revise` on the revision ends it as commit-failed.
         verdict=revise; gate=""; fix_cap=$((iter + 1))
@@ -2521,6 +2524,9 @@ main() {
         # unchanged code is retried on the next night.
         ledger_append "$(basename "$fd")" "$repo" "$fp" "" "" "stage-failed" "$summary" "" "" "" "$dim" "" "$csig"
         log "  $(basename "$repo"): stage-failed — retryable ($fp)"
+      elif [ "$gate" = budget ]; then
+        # Not a judgment on the finding: no row, so the next night takes it up again.
+        log "  $(basename "$repo"): $BUDGET_WHY — fix stopped after $iter round(s), not shipped ($fp)"
       elif [ "$gate" = agent-fatal ]; then
         # ADR 0023: nothing derived from an unusable agent enters the ledger.
         log "  $(basename "$repo"): agent unavailable — no finding verdict recorded ($fp)"
@@ -2551,7 +2557,13 @@ main() {
     refresh_settled_branches
     { refresh_open_branch_refs && open=$(open_branch_count); } || open=unknown
   fi
-  local advice; advice="$(advise_branches)"
+  # Branch advice is more agent calls; a night stopped on its budget skips it.
+  local advice=""
+  if [ "$stop_reason" = budget ]; then
+    log "branch advice skipped: $BUDGET_WHY"
+  else
+    advice="$(advise_branches)"
+  fi
   write_digest "$made" "$open" "$stop_reason" "$advice"
   # An aborted night exits NON-ZERO: `nightshift-cron.sh` logs the rc and the systemd unit shows a
   # failed service, where an operator learns of it without reading a digest (ADR 0023).

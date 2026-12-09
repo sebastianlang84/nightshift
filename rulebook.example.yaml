@@ -25,14 +25,14 @@ limits:
   max_files_per_change: 15       # SOFT — guidance to the agent, not a hard reject
   max_lines_per_change: 400      # SOFT — a bigger change is fine if it's one coherent improvement
   # max_run_minutes: 240         # OPTIONAL wall-clock budget for the whole night (ADR 0013). Checked
-                                 # before each pass, repo and fix: a read-only stage in flight finishes
+                                 # before each pass, repo, fix and fix round: a read-only stage in flight finishes
                                  # but no new branch starts once spent; the digest shows the stop.
                                  # Omit = no time cap. Env override (seconds): NIGHTSHIFT_MAX_RUN_SECONDS.
                                  # Leave headroom below the scheduler's hard timeout (default 5h).
                                  # SIGTERM/SIGINT produce an interrupted digest, not a clean finish.
   # max_usage_percent: 90        # OPTIONAL subscription usage cap for the whole night (ADR 0047).
                                  # Needs NIGHTSHIFT_USAGE_CMD on the host; checked where the time
-                                 # budget is (before each pass, repo and fix). Env override: NIGHTSHIFT_MAX_USAGE_PERCENT.
+                                 # budget is (before each pass, repo, fix and fix round). Env override: NIGHTSHIFT_MAX_USAGE_PERCENT.
   test_timeout_seconds: 600      # HARD ceiling for ONE repo's `test_cmd` ship gate (ADR 0022), so a
                                  # hanging suite cannot eat the night. Env override: NIGHTSHIFT_TEST_TIMEOUT.
                                  # Doubles as the gate's per-process CPU-seconds cap (ADR 0026).

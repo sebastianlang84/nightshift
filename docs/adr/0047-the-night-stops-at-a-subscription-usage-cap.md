@@ -29,14 +29,17 @@ account usage out of nightshift. Both point to the host as the reader.
   first stdout line, a number with an optional `%`. It gets the night's adapter in
   `NIGHTSHIFT_AGENT`, a closed stdin and `NIGHTSHIFT_USAGE_TIMEOUT` seconds (default 60). The host
   decides which window counts, for example the higher of the five-hour and the seven-day window.
-- Both budgets are checked before each verify call, each pass, each repo and each fix. The repo
-  check is new for the wall clock too: before it, a spent budget still let every remaining repo of
-  the pass run Recon and Explore.
+- Both budgets are checked before each verify call, each pass, each repo, each fix and each further
+  fix round. These checks are new for the wall clock too: before them, a spent budget still let every
+  remaining repo of the pass run Recon and Explore, and a running item all its fix rounds. A fix
+  stopped this way records no ledger row, so the next night takes the finding up again. A night
+  stopped on a budget skips the branch advice.
 - The command runs at most once per `NIGHTSHIFT_USAGE_INTERVAL` seconds (default 360), counted from
-  its return. The usage endpoint behind the operator's reader refuses calls closer than five minutes.
+  its return. The usage endpoint behind the operator's reader is documented to refuse calls closer
+  than five minutes; the retry delay waits past that window too.
 - A reading at or above the cap, rounded up to a whole percent, stops the night with
   `stop_reason=budget`. A read that fails, hangs or prints no number is retried once after
-  `NIGHTSHIFT_USAGE_RETRY_DELAY` seconds (default 60); a second failure stops the night too: under a
+  `NIGHTSHIFT_USAGE_RETRY_DELAY` seconds (default 330); a second failure stops the night too: under a
   cap, unknown usage is no licence to start the next stage. The command's first stderr line goes to
   the log.
 - A cap without a command, or an interval that is not whole seconds, refuses the night with exit 2

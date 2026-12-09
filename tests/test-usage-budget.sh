@@ -50,12 +50,12 @@ echo "$line"
 EOF
 chmod +x "$TMP/usage.sh"
 
-run() { # tag [env...]
+run() { # tag [env...] — the extra assignments come last, so they win
   local tag="$1"; shift
-  env T="$TMP" NIGHTSHIFT_USAGE_CMD="$TMP/usage.sh" NIGHTSHIFT_USAGE_INTERVAL=0 NIGHTSHIFT_USAGE_RETRY_DELAY=0 "$@" \
+  env T="$TMP" NIGHTSHIFT_USAGE_CMD="$TMP/usage.sh" NIGHTSHIFT_USAGE_INTERVAL=0 NIGHTSHIFT_USAGE_RETRY_DELAY=0 \
   RULEBOOK="$TMP/rulebook.yaml" NIGHTSHIFT_AGENT=mock NIGHTSHIFT_OPEN_PR=0 \
   NIGHTSHIFT_STATE_DIR="$TMP/state" NIGHTSHIFT_RUNS_DIR="$TMP/runs" \
-  NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" \
+  NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" "$@" \
   "$ROOT/bin/nightshift.sh" >"$TMP/out.$tag" 2>"$TMP/err.$tag"
 }
 branch_count() { git --git-dir="$TMP/remote.git" for-each-ref 'refs/heads/nightshift/*' | wc -l; }
@@ -89,6 +89,18 @@ setup; printf '10\n10\n95\n' > "$TMP/answers"
 run C
 [ "$(branch_count)" -eq 0 ] || fail "a fix started past the cap" C
 grep -q "subscription usage 95% reached the cap of 90% — stop before fix" "$TMP/err.C" || fail "no stop before fix" C
+
+# The cap reached between two fix rounds: the second round does not start, no ledger row, and the
+# night skips the branch advice. The suite passes on the base and fails on the mock's typo fix, so
+# the first round goes back to Fix.
+setup; printf '10\n10\n10\n95\n' > "$TMP/answers"
+sed 's/test_cmd: true/test_cmd: grep -q teh README.md/' "$TMP/rulebook.yaml" > "$TMP/rulebook-red.yaml"
+run K RULEBOOK="$TMP/rulebook-red.yaml" NIGHTSHIFT_ADVISORS=mock
+[ "$(branch_count)" -eq 0 ] || fail "a second fix round shipped past the cap" K
+grep -q "subscription usage 95% reached the cap of 90% — fix stopped after 1 round(s)" "$TMP/err.K" || fail "no stop between fix rounds" K
+grep -q "branch advice skipped" "$TMP/err.K" || fail "branch advice ran after a budget stop" K
+grep -q "Stopped: subscription usage 95%" "$(digest)" || fail "digest missing the fix-round stop" K
+! grep -qs '"outcome":"abandoned"' "$TMP/state/ledger.jsonl" || fail "a budget stop recorded the finding as abandoned" K
 
 # Low usage throughout: the night ships as usual.
 setup; echo 10 > "$TMP/answers"
