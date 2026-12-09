@@ -21,11 +21,16 @@ installed on the host.
   fails the scan). Per commit: the message (read on its own, so a quoted diff in it cannot end the
   scan), the paths it adds or changes, and each added line against its first parent, binary files
   included as text. With pull requests on, their title and body text (summary, claim, how to
-  verify, the reviewer's evidence) is scanned too.
-- The diff is read hunk by hunk with the counts from each `@@` line, and lines are split on `\n`
-  only, so crafted content (`++ `, form feeds, a lone `\r`) cannot pass as a header or lose its `+`.
+  verify, the reviewer's evidence) is scanned too: finalize renders the title and body before the
+  scan, and `open_pr` sends those same files. A failed rendering fails the scan.
+- The diff is read with `git diff-tree` without textconv or external diff and with fixed prefixes, so
+  host git config and in-tree attributes cannot change what is scanned. It is read hunk by hunk with
+  the counts from each `@@` line, and lines are split on `\n` only, so crafted content (`++ `, form
+  feeds, a lone `\r`) cannot pass as a header or lose its `+`.
 - A match that also stands on a line the same commit removes was already in the base: it is no new
-  disclosure and does not count. A fix next to a fixture's test key therefore still ships.
+  disclosure and does not count. A fix next to a fixture's test key therefore still ships. A
+  private key block is the exception: its match is only the header, which stays when the key
+  under it is swapped, so every file with added lines is searched whole for one.
 - `lib/secret_scan.py` matches fixed shapes only: private key blocks and the token formats of AWS,
   GitHub, Anthropic, OpenAI, OpenRouter, Slack, Google and Telegram. A shaped match is almost never a
   false alarm.
@@ -43,7 +48,7 @@ installed on the host.
   remaining measures stay open: a dedicated service account (M1), an OS sandbox around the agent
   stages (M2), and a forge identity that can push only `nightshift/*` with `main` protected on the
   server.
-- A fix that moves an existing test key to a new line in another commit, or copies it, is blocked;
-  the digest shows it.
+- A fix that moves an existing test key to a new line in another commit, or copies it, is blocked,
+  and so is any change to a file that holds a private key block; the digest shows it.
 
 Regression coverage: `tests/test-secret-scan.sh`.

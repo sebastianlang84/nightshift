@@ -1271,6 +1271,36 @@ remove_worktree() {                                                    # repo wt
 # push: the pre-push hook is untouched and the merge stays the human's click. Best-effort: PR off,
 # no GitHub remote, missing gh or a gh failure skip the PR. All progress and errors go to stderr:
 # stdout carries only the url.
+pr_text() { # item_dir -> writes pr-title.txt and pr-body.md, exactly what open_pr sends
+  local id="$1" summary
+  summary=$(jq -r '.summary // "improvement"' "$id/finding.json") || return 1
+  # A runtime/behavioral finding the reviewer could not statically prove ships flagged, so the
+  # morning human knows this one needs tests before merge and the verified ones do not.
+  local mark=""
+  [ "$(jq -r '.proof // ""' "$id/review.md" 2>/dev/null)" = unproven ] && mark="[unverified] "
+  # The verification chain travels WITH the PR, so a rubber-stamp review is visible.
+  local claim verify verif proof evidence
+  claim=$(jq -r '.claim // ""'         "$id/finding.json" 2>/dev/null || true)
+  verify=$(jq -r '.verify // ""'       "$id/finding.json" 2>/dev/null || true)
+  verif=$(jq -r '.verifiability // ""' "$id/finding.json" 2>/dev/null || true)
+  proof=$(jq -r '.proof // ""'         "$id/review.md"    2>/dev/null || true)
+  evidence=$(jq -r '.evidence // ""'   "$id/review.md"    2>/dev/null || true)
+  { echo "${mark}${summary}"
+    echo; echo '---'
+    echo '_Opened by nightshift — review at leisure; the merge is yours._'; echo
+    cat "$id/worknote.md" 2>/dev/null || true
+    if [ -n "$claim$evidence" ]; then
+      echo; echo '### Verification'
+      [ -n "$claim" ]    && { echo; echo "**Claim:** $claim"; }
+      { [ -n "$verif" ] || [ -n "$proof" ]; } && echo "**Class:** \`${verif:-?}\` · **Proof:** \`${proof:-?}\`"
+      [ -n "$verify" ]   && { echo; echo "**How to verify:** $verify"; }
+      [ -n "$evidence" ] && { echo; echo "**What the reviewer found:** $evidence"; }
+    fi
+    :   # the group's status is the redirection's, not the last optional section's
+  } > "$id/pr-body.md" || return 1
+  printf '%snightshift: %s\n' "$mark" "$summary" >"$id/pr-title.txt"
+}
+
 open_pr() { # repo wt branch item_dir base -> echoes PR url ("" if none)
   local repo="$1" wt="$2" branch="$3" id="$4" base="${5:-}" url
   [ "$NIGHTSHIFT_OPEN_PR" = 1 ] || return 0
@@ -1283,31 +1313,8 @@ open_pr() { # repo wt branch item_dir base -> echoes PR url ("" if none)
   # main, or the diff shows the base's whole divergence. Auto-detect only if none was passed.
   [ -n "$base" ] || base="$(base_ref "$repo")"
   base="${base#refs/remotes/}"; base="${base#origin/}"; [ "$base" = HEAD ] && base=main
-  # A runtime/behavioral finding the reviewer could not statically prove ships flagged, so the
-  # morning human knows this one needs tests before merge and the verified ones do not.
-  local mark=""
-  [ "$(jq -r '.proof // ""' "$id/review.md" 2>/dev/null)" = unproven ] && mark="[unverified] "
-  # The verification chain travels WITH the PR, so a rubber-stamp review is visible.
-  local claim verify verif proof evidence
-  claim=$(jq -r '.claim // ""'         "$id/finding.json" 2>/dev/null || true)
-  verify=$(jq -r '.verify // ""'       "$id/finding.json" 2>/dev/null || true)
-  verif=$(jq -r '.verifiability // ""' "$id/finding.json" 2>/dev/null || true)
-  proof=$(jq -r '.proof // ""'         "$id/review.md"    2>/dev/null || true)
-  evidence=$(jq -r '.evidence // ""'   "$id/review.md"    2>/dev/null || true)
-  { echo "${mark}$(jq -r '.summary // "improvement"' "$id/finding.json")"
-    echo; echo '---'
-    echo '_Opened by nightshift — review at leisure; the merge is yours._'; echo
-    cat "$id/worknote.md" 2>/dev/null || true
-    if [ -n "$claim$evidence" ]; then
-      echo; echo '### Verification'
-      [ -n "$claim" ]    && { echo; echo "**Claim:** $claim"; }
-      { [ -n "$verif" ] || [ -n "$proof" ]; } && echo "**Class:** \`${verif:-?}\` · **Proof:** \`${proof:-?}\`"
-      [ -n "$verify" ]   && { echo; echo "**How to verify:** $verify"; }
-      [ -n "$evidence" ] && { echo; echo "**What the reviewer found:** $evidence"; }
-    fi
-  } > "$id/pr-body.md"
   url="$( (cd "$wt" && gh pr create --base "$base" --head "$branch" \
-            --title "${mark}nightshift: $(jq -r '.summary // "improvement"' "$id/finding.json")" \
+            --title "$(head -n1 "$id/pr-title.txt")" \
             --body-file "$id/pr-body.md" 2>/dev/null) )" \
     || { log "  gh pr create failed — branch pushed, no PR"; return 0; }
   log "  PR opened: $url"
@@ -1669,13 +1676,12 @@ $(cat "$id/worknote.md")" >"$id/commit-hook.log" 2>&1 || crc=$?
   # names the place and the kind, never the text.
   local scan_rc=0 prtext=()
   if [ "$NIGHTSHIFT_OPEN_PR" = 1 ]; then
-    { jq -r '.summary // "", .claim // "", .verify // ""' "$id/finding.json"
-      jq -r '.evidence // ""' "$id/review.md"; } >"$id/pr-text.txt" 2>/dev/null || true
-    prtext=("$id/pr-text.txt")
+    # The scanned files are the ones open_pr sends; a failed rendering fails the scan.
+    if (pr_text "$id") 2>"$id/secret-scan.err"; then prtext=("$id/pr-title.txt" "$id/pr-body.md")
+    else scan_rc=2; fi
   fi
-  python3 "$NIGHTSHIFT_HOME/lib/secret_scan.py" "$wt" "$sha" ${prtext[@]+"${prtext[@]}"} \
+  [ "$scan_rc" -ne 0 ] || python3 "$NIGHTSHIFT_HOME/lib/secret_scan.py" "$wt" "$sha" ${prtext[@]+"${prtext[@]}"} \
     >"$id/secret-scan.out" 2>"$id/secret-scan.err" || scan_rc=$?
-  rm -f "$id/pr-text.txt"
   if [ "$scan_rc" -ne 0 ]; then
     if [ "$scan_rc" -eq 1 ]; then
       log "  $(basename "$repo"): secret scan found credentials in the commit — NOT pushed: $branch"

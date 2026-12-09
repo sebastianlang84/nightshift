@@ -7,14 +7,16 @@ Scans every commit the push of SHA sends (those not on any `origin/*` ref, at mo
 its message, the paths it adds or changes, and the lines it adds against its first parent. Each
 TEXT_FILE (text that leaves the host with the push, such as the pull request's title and body) is
 scanned whole. A match that also stands on a line the same commit removes was already in the
-base, so it is no new disclosure and does not count.
+base, so it is no new disclosure and does not count. A private key block's match is only its
+header, which a changed key keeps, so any file with added lines is searched whole for one. The diff is read with plumbing and
+without textconv, so host git config and in-tree attributes cannot change what is scanned.
 
 Only formats with a fixed shape are matched (private key blocks and the token prefixes of the
 providers this host uses), so a hit is almost never a false alarm; a secret without such a shape
 (a bare password in a .env file) passes.
 
 Prints one line per hit as `<commit> <place> <kind>` and never the matched text; a path that
-itself matches is shown as `(path of file N)`. Exit 0 = clean, 1 = a hit, 2 = the scan could not
+itself matches is shown as `(path of file N)` or `(a flagged path)`. Exit 0 = clean, 1 = a hit, 2 = the scan could not
 run (any error, or more than MAX_COMMITS unpushed commits).
 """
 from __future__ import annotations
@@ -84,13 +86,18 @@ def parse_diff(diff: list[str]) -> tuple[list[tuple[str, int, str]], set[str]]:
         elif raw.startswith("diff --git "):
             path = "?"
         elif raw.startswith("+++ "):
-            p = raw[4:].strip('"')
+            p = raw[4:].rstrip("\t").strip('"')
             path = p[2:] if p.startswith("b/") else p
     return added, {s for s in removed}
 
 
+# Matched in the whole new file, not per added line: the header stays when only the key changes.
+HEADER_ONLY = {"private key block"}
+
+
 def git(repo: str, *args: str) -> bytes:
-    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
+    return subprocess.run(["git", "-c", "core.quotePath=false", "-C", repo, *args],
+                          check=True, capture_output=True).stdout
 
 
 def scan_commit(repo: str, sha: str) -> list[str]:
@@ -99,22 +106,26 @@ def scan_commit(repo: str, sha: str) -> list[str]:
     parent = parents[0] if parents else EMPTY_TREE
     hits = [f"{short} {h}" for h in
             scan_text(lines(git(repo, "log", "-1", "--format=%B", sha)), "(message)")]
-    paths = git(repo, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
+    plumbing = ("diff-tree", "-r", "--no-commit-id", "--no-renames", "--no-textconv", "--no-ext-diff")
+    paths = git(repo, *plumbing, "--name-only", "-z", "--diff-filter=d",
                 parent, sha).decode("utf-8", errors="replace").split("\0")
-    flagged = set()
     for n, p in enumerate((p for p in paths if p), 1):
         for kind, _ in matches(p):
-            flagged.add(p)
             hits.append(f"{short} (path of file {n}) {kind}")
-    diff = git(repo, "diff", "--text", "--no-color", "--no-ext-diff", "--no-renames", "-U0",
-               parent, sha)
+    diff = git(repo, *plumbing, "-p", "--text", "--no-color", "-U0", "--inter-hunk-context=0",
+               "--src-prefix=a/", "--dst-prefix=b/", parent, sha)
     added, removed = parse_diff(lines(diff))
     old = "\n".join(removed)
     for path, n, content in added:
-        where = "(path of a flagged file)" if path in flagged else path
+        where = "(a flagged path)" if any(matches(path)) else path
         for kind, found in matches(content):
-            if found not in old:
+            if kind not in HEADER_ONLY and found not in old:
                 hits.append(f"{short} {where}:{n} {kind}")
+    for path in dict.fromkeys(p for p, _, _ in added):
+        where = "(a flagged path)" if any(matches(path)) else path
+        blob = lines(git(repo, "cat-file", "blob", f"{sha}:{path}"))
+        hits += [f"{short} {h}" for h in scan_text(blob, where)
+                 if h.rsplit(" ", 3)[-3:] == ["private", "key", "block"]]
     return hits
 
 

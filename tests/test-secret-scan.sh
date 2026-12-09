@@ -52,6 +52,28 @@ printf 'x\n' > "$U/notes-$gh.md"
 case_commit fix && fail "a token in a path passed"; expect_hit "(path of file 1) GitHub token" "path"
 printf -- '-----BEGIN OPENSSH %s KEY-----\n' PRIVATE > "$U/g"
 case_commit fix && fail "a private key block passed"; expect_hit "g:1 private key block" "pem"
+# A private key block's match is only its header: replacing a fixture key with another still counts.
+printf -- '-----BEGIN OPENSSH %s KEY-----\nfixture\n' PRIVATE > "$U/id"
+git -C "$U" "${G[@]}" add -A; git -C "$U" "${G[@]}" commit -q -m fixture; git -C "$U" update-ref refs/remotes/origin/main HEAD
+printf -- '-----BEGIN OPENSSH %s KEY-----\nreal\n' PRIVATE > "$U/id"
+case_commit swap && fail "a replaced private key passed"; expect_hit "id:1 private key block" "pem swap"
+# Host config cannot change what is scanned: a textconv driver hides nothing, inter-hunk context breaks nothing.
+git -C "$U" config diff.hide.textconv true; git -C "$U" config diff.interHunkContext 5
+printf 'creds.txt diff=hide\n' > "$U/.gitattributes"; printf 'k %s\n' "$key" > "$U/creds.txt"
+case_commit fix && fail "a textconv driver hid a key"; expect_hit "creds.txt:1 AWS access key id" "textconv"
+printf 'a\nb\nc\nd\n' > "$U/h"; git -C "$U" "${G[@]}" add -A; git -C "$U" "${G[@]}" commit -q -m h
+git -C "$U" update-ref refs/remotes/origin/main HEAD
+printf 'A\nb\nc\nD\n' > "$U/h"
+case_commit near || fail "close hunks with inter-hunk context failed the scan: $out"
+git -C "$U" config --unset diff.hide.textconv; git -C "$U" config --unset diff.interHunkContext
+# A flagged path with a space is never printed, also not next to a content hit.
+printf 'k %s\n' "$key" > "$U/my notes-$gh.md"
+case_commit fix && fail "a key in a flagged file passed"; expect_hit "(a flagged path):1 AWS access key id" "flagged path"
+# More unpushed commits than the limit fail the scan.
+for i in $(seq 51); do git -C "$U" "${G[@]}" commit -q --allow-empty -m "c$i"; done
+rc=0; python3 "$SCAN" "$U" HEAD >/dev/null 2>&1 || rc=$?
+git -C "$U" reset -q --hard origin/main
+[ "$rc" = 2 ] || fail "51 unpushed commits gave rc $rc, not 2"
 printf 'sk-test\nAKIA123\n-----BEGIN PUBLIC KEY-----\nghp_short\n' > "$U/g"
 case_commit fix || fail "a look-alike counted as a secret: $out"
 # Every unpushed commit is scanned, not only the tip.
