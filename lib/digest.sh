@@ -108,8 +108,8 @@ write_digest() { # made open status [advice]
           + (if .value.reverted > 0 then " (\(.value.reverted) reverted)" else "" end)] as $r
       | ([.repos[] | .removed] | add // 0) as $gone
       | ([.repos[] | .unknown] | add // 0) as $unk
-      | select($r | length > 0)
-      | "- fixes that held \(.window_days) days after merge: \($r | join(" · "))"
+      | select(($r | length > 0) or $unk > 0)
+      | "- fixes that held \(.window_days) days after merge: \(if $r == [] then "none measured yet" else $r | join(" · ") end)"
           + (if $gone > 0 then " — \($gone) whose code was later removed are not counted" else "" end)
           + (if $unk > 0 then " — \($unk) not measurable (`harvest.sh survival` says why)" else "" end)
     ' "$SURVIVAL_SNAPSHOT" 2>/dev/null || true

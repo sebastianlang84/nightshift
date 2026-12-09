@@ -400,11 +400,17 @@ declare -A RECONCILE_BASE=()
 
 # Branches the external merge job (ADR 0040) records as merged, keyed like LAST_VERDICT. Its state
 # is optional; a missing or unreadable file attributes nothing to it.
+# Value: the sha the job merged, or "-" when it recorded none.
 declare -A MERGE_JOB_MERGED=()
 MERGE_STATE="${NIGHTSHIFT_MERGE_STATE:-$HOME/.agents/state/nightshift-merge/state.json}"
-while IFS=$'\t' read -r _r _b; do
-  [ -n "$_r" ] && [ -n "$_b" ] && MERGE_JOB_MERGED["$(repo_id "$_r")"$'\x1f'"$_b"]=1
-done < <(jq -r 'to_entries[] | select(.value.result? == "merged") | .key' "$MERGE_STATE" 2>/dev/null || true)
+if [ -f "$MERGE_STATE" ] && ! jq -e 'type == "object"' "$MERGE_STATE" >/dev/null 2>&1; then
+  echo "merge job state $MERGE_STATE does not parse — no verdict is attributed to the merge job" >&2
+fi
+while IFS=$'\t' read -r _r _b _sha; do
+  [ -n "$_r" ] && [ -n "$_b" ] && MERGE_JOB_MERGED["$(repo_id "$_r")"$'\x1f'"$_b"]="${_sha:--}"
+done < <(jq -r 'to_entries[] | select(.value.result? == "merged")
+                | [(.key | split("\t") | .[0]), (.key | split("\t") | .[1:] | join("\t")),
+                   ((.value.sha // "") | tostring)] | join("\t")' "$MERGE_STATE" 2>/dev/null || true)
 
 # Latest verdict+source per repo+branch in ONE ledger pass (last_verdict_meta per branch would be
 # quadratic). Keyed by repo AND branch: branch names are repo-local. Lines come in jq's group_by
@@ -462,7 +468,8 @@ while IFS=$'\x1f' read -r item repo fp branch sha pr_url; do
     # Source: the external merge job (ADR 0040) when its state records this branch as merged by it,
     # else reconcile — git shows that it landed, not who merged it.
     src=reconcile
-    [ "$now" = merged ] && [ -n "${MERGE_JOB_MERGED[$verdict_key]+set}" ] && src=merge-job
+    job_sha="${MERGE_JOB_MERGED[$verdict_key]:-}"
+    [ "$now" = merged ] && { [ "$job_sha" = - ] || [ "$job_sha" = "$sha" ]; } && src=merge-job
     if [ "$DRYRUN" -eq 0 ]; then append_verdict "$item" "$repo" "$fp" "$branch" "$sha" "$now" "$why" "$src"; fi
     changed=$((changed + 1))
   fi

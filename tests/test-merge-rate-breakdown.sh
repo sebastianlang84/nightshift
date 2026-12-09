@@ -36,7 +36,7 @@ LEDGER="$TMP/state/ledger.jsonl"
 run() {
   RULEBOOK="$TMP/rulebook.yaml" NIGHTSHIFT_AGENT=mock NIGHTSHIFT_OPEN_PR=0 \
   NIGHTSHIFT_STATE_DIR="$TMP/state" NIGHTSHIFT_RUNS_DIR="$TMP/runs" \
-  NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" \
+  NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" NIGHTSHIFT_MERGE_STATE="$TMP/none.json" \
   "$ROOT/bin/nightshift.sh" >"$TMP/out.$1" 2>"$TMP/err.$1"
 }
 
@@ -55,6 +55,10 @@ run 2
 digest="$(ls -t "$TMP/digests"/*.md | head -1)"
 grep -q "Merge-rate by finding type" "$digest" || { echo "digest missing finding-type breakdown" >&2; cat "$digest" >&2; exit 1; }
 grep -q "Merge-rate by verifiability" "$digest" || { echo "digest missing verifiability breakdown" >&2; exit 1; }
+# Per repo and per merger (ADR 0048): the human verdict counts as a human merge.
+grep -qE "^## Merge-rate by repo" "$digest" || { echo "digest missing repo breakdown" >&2; exit 1; }
+grep -A3 "^## Merges by source" "$digest" | grep -qF -- "- a human verdict: 1" \
+  || { echo "digest missing or miscounting merges by source" >&2; grep -A3 'by source' "$digest" >&2; exit 1; }
 grep -qE "typo: shipped 1 . merged 1" "$digest" || { echo "type breakdown wrong" >&2; grep -A3 'finding type' "$digest" >&2; exit 1; }
 
 # ADR 0039: a pass that shipped a finding is a pass with something found.

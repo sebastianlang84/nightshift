@@ -119,6 +119,9 @@ def patch_id(repo: str, rev_range: list[str]) -> list[tuple[str, str]]:
     return [tuple(line.split()[:2]) for line in p.stdout.splitlines() if len(line.split()) >= 2]
 
 
+NO_PATCH = "fix not in the base at the cutoff, nor a commit with its patch"
+
+
 def landed_commit(repo: str, sha: str, cutoff: str) -> str | None:
     """The base commit up to CUTOFF whose patch equals the fix's, or None. A squash of the fix
     alone keeps its patch; a squash that adds other changes does not, and stays unknown."""
@@ -178,8 +181,9 @@ def measure(row: dict, base_ref: str | None, window: int, now: datetime) -> dict
     if git(repo, "merge-base", "--is-ancestor", sha, cutoff).returncode != 0:
         landed = landed_commit(repo, sha, cutoff)
         if not landed:
-            return {**rec, "state": "unknown",
-                    "why": "fix not in the base at the cutoff, nor a commit with its patch"}
+            # The cutoff no longer moves, so this answer is final and cached like a measurement.
+            return {**rec, "state": "unknown", "window_days": window, "cutoff": cutoff,
+                    "why": NO_PATCH}
         rec["landed_as"] = sha = landed
     ranges = added_ranges(repo, sha)
     added = sum(c for rs in ranges.values() for _, c in rs)
@@ -221,7 +225,8 @@ def probe(ledger: str, out: str, bases: dict[str, str], window: int) -> dict:
         if old.get("schema_version") == SCHEMA_VERSION:
             cache = {(i.get("repo"), i.get("item"), i.get("sha"), i.get("merged_seen"), i.get("base")): i
                      for i in old.get("items", [])
-                     if i.get("state") in ("measured", "removed") and i.get("window_days") == window}
+                     if (i.get("state") in ("measured", "removed") or i.get("why") == NO_PATCH)
+                     and i.get("window_days") == window}
     except (OSError, ValueError):
         pass
     refs: dict[str, str | None] = {}

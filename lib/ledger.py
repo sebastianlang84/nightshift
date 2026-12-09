@@ -809,26 +809,38 @@ MERGE_SOURCE_LABELS = (("manual", "a human verdict"), ("merge-job", "the merge j
 
 
 def merge_job_merged(path):
-    """(repo, branch) pairs the external merge job (ADR 0040) records as merged; its state maps
-    "repo<TAB>branch" to {"result": ...}. A missing or unreadable file attributes nothing."""
+    """{(repo, branch): sha or None} for what the external merge job (ADR 0040) records as merged;
+    its state maps "repo<TAB>branch" to {"result": ..., "sha": ...}. A missing or unreadable file
+    attributes nothing."""
     try:
         with open(path, encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError):
-        return set()
-    pairs = set()
+        return {}
+    pairs = {}
     if isinstance(state, dict):
         for key, value in state.items():
             if isinstance(value, dict) and value.get("result") == "merged" and "\t" in key:
                 repo, branch = key.split("\t", 1)
-                pairs.add((realpath(repo), branch))
+                sha = value.get("sha")
+                pairs[(realpath(repo), branch)] = sha if isinstance(sha, str) and sha else None
     return pairs
 
 
+def merged_by_job(job, repo, branch, sha):
+    """The job merged this shipped sha: it names the branch as merged, for this sha when it
+    records one."""
+    if not isinstance(repo, str) or (realpath(repo), branch) not in job:
+        return False
+    recorded = job[(realpath(repo), branch)]
+    return recorded is None or recorded == sha
+
+
 def merge_sources(rows, merge_state=""):
-    """Who merged: the source of each shipped branch's latest `merged` verdict. A verdict written
-    without a source counts for the merge job when its state names the branch as merged by it."""
-    job = merge_job_merged(merge_state) if merge_state else set()
+    """Who merged: the source of each shipped branch's latest `merged` verdict. A verdict with no
+    source, or with `reconcile` (the job's state may have been written after that harvest), counts
+    for the merge job when its state names the branch and sha as merged by it."""
+    job = merge_job_merged(merge_state) if merge_state else {}
     v = _verdict_index(rows, MERGE_RATE_VERDICT_ORDER)
     counts = Counter()
     for b in unique([{"repo": r.get("repo"), "branch": r.get("branch")}
@@ -837,7 +849,7 @@ def merge_sources(rows, merge_state=""):
         if field(row, "verdict") != "merged":
             continue
         src = row.get("source") if isinstance(row.get("source"), str) else ""
-        if not src and isinstance(b["repo"], str) and (realpath(b["repo"]), b["branch"]) in job:
+        if src in ("", "reconcile") and merged_by_job(job, b["repo"], b["branch"], row.get("sha")):
             src = "merge-job"
         counts[src if src in dict(MERGE_SOURCE_LABELS) else ""] += 1
     if not counts:

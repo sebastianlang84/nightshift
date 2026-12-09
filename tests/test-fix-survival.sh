@@ -49,7 +49,12 @@ GIT_AUTHOR_DATE="$(day 90)" GIT_COMMITTER_DATE="$(day 90)" \
   git -C "$R" -c user.name=t -c user.email=t@l cherry-pick "$(git -C "$R" rev-parse sq-squashed)" >/dev/null
 printf 'one\ntwo\nthree\nfour\nfive\n' >> "$R/mixed.txt"; commit 90 "squash mixed with more"
 printf 'one\ntwo\n' >> "$R/fresh.txt"; commit 5 "fix fresh"
-sha() { git -C "$R" log --all --format=%H -1 --grep="^fix $1\$"; }
+sha() { # the fix commit; a squashed fix's own commit stays on its branch
+  case "$1" in
+    squashed|mixed) git -C "$R" rev-parse "sq-$1" ;;
+    *) git -C "$R" log --format=%H -1 --grep="^fix $1\$" ;;
+  esac
+}
 
 echo x >> "$R/other.txt"; commit 80 unrelated
 sed -i 's/two/TWO/; s/three/THREE/; s/four/FOUR/' "$R/reworked.txt"; commit 80 rework
@@ -103,7 +108,11 @@ jq -e '.repos.repo | .measured==7 and .held==4 and .reverted==2 and .removed==1 
 # A matured measurement is cached: rewriting history after it does not change it.
 cutoff="$(jq -r '.items[] | select(.item=="i-held") | .cutoff' "$S")"
 printf 'x\n' > "$R/held.txt"; commit 1 "wipe held"
+# A matured patch-id miss is final too: a marker in its cached record survives the next probe.
+jq '(.items[] | select(.item=="i-mixed")) += {marker: 1}' "$S" > "$S.m" && mv "$S.m" "$S"
 python3 "$ROOT/lib/probe_survival.py" --ledger "$L" --out "$S" --base "$R" main >/dev/null
+jq -e '.items[] | select(.item=="i-mixed") | .marker == 1 and .cutoff != null' "$S" >/dev/null \
+  || fail "a matured patch-id miss was recomputed"
 [ "$(got held)" = "measured true false" ] || fail "a matured measurement was recomputed"
 [ "$(jq -r '.items[] | select(.item=="i-held") | .cutoff' "$S")" = "$cutoff" ] || fail "the cutoff moved"
 
