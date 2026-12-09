@@ -1,6 +1,9 @@
 # Prior art — adopt vs. build
 
-Survey done 2026-07-08 (LLM web research). Scored against the 7 requirements below.
+Survey done 2026-07-08 (LLM web research). Scored against the 7 requirements below. Updated
+2026-12-09 from a market review of 2026-11-25 and a web check on 2026-12-09; see
+[Update 2026-12](#update-2026-12). The July sections are kept as written and marked where
+superseded; only the Routines table row was rescored in place.
 
 ## The 7 requirements
 
@@ -12,7 +15,54 @@ Survey done 2026-07-08 (LLM web research). Scored against the 7 requirements bel
 6. **Budget-aware** — uses a subscription/quota window and stops.
 7. **Self-hostable**, uses your own subscription/key (not per-seat SaaS).
 
-## Bottom line
+## Update 2026-12
+
+Sources for this section are web search summaries read on 2026-12-09, not full pages, plus a market
+review by another agent on 2026-11-25; claims carry their source. Multi-repo self-selection and a
+findings ledger were not checked for any of the tools below.
+
+- **Claude Code Routines** (formerly scheduled tasks): runs draw on the Claude subscription's usage
+  limits, not separate billing; they run on Anthropic's cloud, or on an organization's self-hosted
+  environment when routed there. Plans: Pro, Max, Team and Enterprise with Claude Code on the web
+  enabled (one docs version also lists Ultra); Team and Enterprise owners can turn them off. So
+  requirement #6 no longer fails; #7 is met only partly: whether an individual plan can run them on
+  its own machine was not confirmed. Docs: <https://code.claude.com/docs/en/routines>,
+  <https://code.claude.com/docs/en/web-scheduled-tasks>. In July this row scored ✗ on #6 (API
+  tokens) and ✗ on #7 (Anthropic cloud only).
+- **Codex Automations** run Codex tasks on a schedule, in the local project or a new worktree;
+  project-scoped automations need the app running and the project on disk. Billing, review and pull
+  requests were not checked. Docs: <https://developers.openai.com/codex/app/automations>.
+- **marcus/nightshift** (<https://github.com/marcus/nightshift>, Go CLI) has the same name. Its page
+  describes maintenance checks run while you are away (dead code, documentation drift, test gaps,
+  security) and optionally reading GitHub issues labeled `nightshift`. A third-party listing says it
+  spends leftover Claude or Codex budget, opens pull requests and is MIT-licensed. The market review
+  counted 1,082 stars on 2026-11-25 (not rechecked). Other projects use the name too
+  (klefix/nightshift, Shaurya-Sethi/nightshift, orwa-mahmoud/nightshift).
+- **Kōan** has two repositories, <https://github.com/Anantys/koan> and toddr-bot/koan; which one is
+  canonical is not confirmed. The toddr-bot page says it turns idle Claude Max quota into code
+  reviews, bug fixes and strategic insights; the Anantys page says it uses paid coding quota
+  off-hours. An Anantys case study describes pull request reviews with a verdict and ranked
+  problems, and a daily production bug sweep that opens issues.
+
+The market review concluded that Routines and Codex Automations offer the scheduled core as a
+product. The sources above confirm scheduled, subscription-paid runs for Routines and scheduled runs
+for Codex Automations; parity with nightshift's multi-repo selection, ledger and test-gated fixes
+was not checked. The review named as rare in nightshift: "the test gate in bwrap with egress proxy,
+the findings ledger and harvest/survival" (see [ADR 0026](adr/0026-the-ship-gate-runs-in-a-sandbox.md),
+[ADR 0028](adr/0028-gate-egress-goes-through-a-vetting-proxy.md),
+[ADR 0014](adr/0014-finding-identity-and-lifecycle.md),
+[ADR 0043](adr/0043-merged-fixes-are-measured-after-thirty-days.md)). Whether marcus/nightshift and
+Kōan keep a comparable ledger was not checked.
+
+Open, and the curator's decision: positioning and, if published, the name.
+
+## Bottom line (2026-07)
+
+> Superseded in part by [Update 2026-12](#update-2026-12): Routines no longer fail #6 and only
+> partly fail #7 (subscription limits; an organization's own environment). The market review
+> concluded that scheduled agents exist as products (Routines, Codex Automations); open-source
+> projects with a similar aim exist (marcus/nightshift, Kōan); parity was not checked. The
+> paragraph below, including "exists nowhere as one product", is the July view.
 
 **No off-the-shelf, self-hostable product covers all 7.** The architecturally closest *complete*
 thing is Anthropic's **Claude Code Routines** — but it runs in Anthropic's cloud, is Research
@@ -82,11 +132,17 @@ policy + review *and* fix + quota-window budget — exists nowhere as one produc
 
 ## Comparison table
 
-Legend: ✓ yes · ◐ partial · ✗ no
+> Rows marked (2026-12) come from the update; the Routines row was rescored then in columns 6 and 7 only. Other rows are as
+> of 2026-07.
+
+Legend: ✓ yes · ◐ partial · ✗ no · ? not checked
 
 | Tool | 1 Scheduled | 2 Multi-repo + self-select | 3 Ledger | 4 Policy | 5 Review **&** fix (draft-PR) | 6 Budget | 7 Self-host + own sub/key |
 |---|---|---|---|---|---|---|---|
-| **Claude Code Routines** | ✓ cron | ◐ multi, no self-select | ◐ per routine | ◐ prompt scope | ✓ review + PR | ✗ API tokens | ✗ Anthropic cloud |
+| **Claude Code Routines** (2026-12) | ✓ cron | ◐ multi, no self-select | ◐ per routine | ◐ prompt scope | ✓ review + PR | ✓ subscription limits | ◐ Anthropic cloud or own environment |
+| **Codex Automations** (2026-12) | ✓ schedule | ? | ? | ? | ? runs in a worktree | ? | ◐ app must run locally |
+| **marcus/nightshift** (2026-12) | ◐ while you're away | ? | ? | ? | ◐ checks; PRs per third party | ◐ leftover budget per third party | ✓ CLI (MIT per third party) |
+| **Kōan** (2026-12) | ◐ off-hours; daily sweep per case study | ? | ? | ? | ◐ PR reviews, issues (case study) | ◐ idle Max quota | ✓ native or Docker |
 | **Aeon** | ✓ GH-Actions cron | ◐ cross-repo, issue-triggered | ✓ MEMORY.md | ✓ STRATEGY.md + ALLOW/BLOCK | ◐ review ✓, fix via `ai-build` label | ◐ cost/spend-monitor | ✓ MIT, Pro/Max or key |
 | **oss-autopilot** | ✓ headless cron | ✓ discovery + repo scoring | ✓ state + history | ✓ score threshold + anti-LLM skip | ◐ drafts, posts after approval | ◐ rate-limit aware | ✓ plugin/CLI, gh auth |
 | **nodeglobal/agents** | ◐ task-submit | ◐ multi-project, no self-select | ✓ SQLite | ◐ config + validator | ◐ builds, approval gate | ✗ | ✓ self-host, key |
@@ -102,6 +158,10 @@ Legend: ✓ yes · ◐ partial · ✗ no
 | **Copilot Agent / Kiro / Codex Cloud** | ◐/✓ | ◐ Kiro multi-repo | ◐ | ◐ | ✓ issue→draft-PR | ◐ Codex `/goal` budget | ✗ managed/sub-per-plan |
 
 ## Verdict
+
+> 2026-07. Superseded in part by [Update 2026-12](#update-2026-12): Routines no longer fail #6
+> and only partly fail #7; the newer scheduled tools in the update were not scored against this
+> verdict.
 
 **Nothing off-the-shelf fits** (self-hosted, own sub, autonomous nightly, across your own repos,
 with ledger + policy). Each tool fails at least one hard requirement:
