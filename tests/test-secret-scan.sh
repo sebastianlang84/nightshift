@@ -22,7 +22,7 @@ out="$(diff_with "body" "old $gh" "kept" "new $key" | python3 "$SCAN")" && fail 
 diff_with "body" "removed $gh" "kept" "plain" | python3 "$SCAN" >/dev/null || fail "a removed line counted"
 out="$(diff_with "token $gh" "x" "y" "z" | python3 "$SCAN")" && fail "a token in the message passed"
 [ "$out" = "(message):3 GitHub token" ] || fail "message hit wrong: $out"
-printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\n' | python3 "$SCAN" >/dev/null && fail "a private key block passed"
+printf -- '-----BEGIN OPENSSH %s KEY-----\n' PRIVATE | python3 "$SCAN" >/dev/null && fail "a private key block passed"
 # Look-alikes: a short sk- word, an AKIA without 16 characters, a PUBLIC key header.
 printf 'sk-test\nAKIA123\n-----BEGIN PUBLIC KEY-----\nghp_short\n' | python3 "$SCAN" >/dev/null \
   || fail "a look-alike counted as a secret"
