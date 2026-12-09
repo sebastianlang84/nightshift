@@ -1966,8 +1966,8 @@ advise_branches() {
 }
 
 # --------------------------------------------------------------- spend budget ----
-# Two night-wide budgets, checked before each pass, each verify call and each fix, so a stage in
-# flight finishes but no NEW one of those starts once either is spent: wall clock (ADR 0013) and the
+# Two night-wide budgets, checked before each verify call, pass, repo and fix, so a stage in flight
+# finishes but no NEW one of those starts once either is spent: wall clock (ADR 0013) and the
 # subscription usage the host reports (ADR 0047). BUDGET_WHY names the one that stopped the night.
 BUDGET_WHY=""
 USAGE_CHECKED_AT=""
@@ -1980,24 +1980,41 @@ over_budget() { # 0 (true) iff a configured budget is spent
   usage_spent
 }
 
-# The host's NIGHTSHIFT_USAGE_CMD prints the used percentage of the subscription window it protects
-# as the first stdout line. At most one call per NIGHTSHIFT_USAGE_INTERVAL seconds (default 300).
-# A failing, hanging or non-numeric answer counts as spent: under a cap, unknown usage is no licence.
+# The host's NIGHTSHIFT_USAGE_CMD prints the used percentage (0-100) of the subscription window it
+# protects as the first stdout line. At most one reading per NIGHTSHIFT_USAGE_INTERVAL seconds
+# (default 360, above the 5-minute rate window of the usage endpoint), timed from its return. A read
+# that fails, hangs or prints no number is retried once after NIGHTSHIFT_USAGE_RETRY_DELAY seconds
+# (default 60); a second failure counts as spent: under a cap, unknown usage is no licence.
+usage_read() { # -> USAGE_OUT, USAGE_RC, USAGE_ERR
+  local errf
+  errf="$(mktemp)"
+  USAGE_RC=0
+  USAGE_OUT="$(NIGHTSHIFT_AGENT="$NIGHTSHIFT_AGENT" timeout -k 5 "${NIGHTSHIFT_USAGE_TIMEOUT:-60}" \
+    sh -c "$NIGHTSHIFT_USAGE_CMD" </dev/null 2>"$errf")" || USAGE_RC=$?
+  USAGE_ERR="$(head -n 1 "$errf" | tr -d '\r' | cut -c1-200)"
+  rm -f "$errf"
+  USAGE_OUT="$(printf '%s\n' "$USAGE_OUT" | head -n 1 | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]%]*$//')"
+  [ "$USAGE_RC" -eq 0 ] && [[ "$USAGE_OUT" =~ ^[0-9]{1,6}(\.[0-9]+)?$ ]]
+}
 usage_spent() {
   [ -n "${MAX_USAGE_PERCENT:-}" ] || return 1
-  local now out rc=0 used
-  now=$(date +%s)
-  if [ -n "$USAGE_CHECKED_AT" ] && [ "$(( now - USAGE_CHECKED_AT ))" -lt "${NIGHTSHIFT_USAGE_INTERVAL:-300}" ]; then
+  local used
+  if [ -n "$USAGE_CHECKED_AT" ] \
+    && [ "$(( $(date +%s) - USAGE_CHECKED_AT ))" -lt "$USAGE_INTERVAL" ]; then
     return 1
   fi
-  USAGE_CHECKED_AT=$now
-  out="$(NIGHTSHIFT_AGENT="$NIGHTSHIFT_AGENT" timeout -k 5 "${NIGHTSHIFT_USAGE_TIMEOUT:-60}" \
-    sh -c "$NIGHTSHIFT_USAGE_CMD" </dev/null 2>/dev/null)" || rc=$?
-  used="$(printf '%s\n' "$out" | head -n 1 | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]%]*$//')"
-  if [ "$rc" -ne 0 ] || ! [[ "$used" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    BUDGET_WHY="subscription usage unreadable (usage command rc=$rc)"
-    return 0
+  if ! usage_read; then
+    log "subscription usage unreadable (rc=$USAGE_RC${USAGE_ERR:+: $USAGE_ERR}) — retrying in ${USAGE_RETRY_DELAY}s"
+    sleep "$USAGE_RETRY_DELAY"
+    if ! usage_read; then
+      USAGE_CHECKED_AT=$(date +%s)
+      BUDGET_WHY="subscription usage unreadable (usage command rc=$USAGE_RC)"
+      log "subscription usage unreadable again (rc=$USAGE_RC${USAGE_ERR:+: $USAGE_ERR})"
+      return 0
+    fi
   fi
+  USAGE_CHECKED_AT=$(date +%s)
+  used="$USAGE_OUT"
   log "subscription usage: ${used}% (cap ${MAX_USAGE_PERCENT}%)"
   # Compared in whole percent rounded up, so 89.1 already meets a cap of 90.
   local whole="${used%%.*}"
@@ -2111,7 +2128,13 @@ main() {
       log "usage cap ${MAX_USAGE_PERCENT}% is set but NIGHTSHIFT_USAGE_CMD is not — aborting run"
       return 2
     fi
-    log "subscription usage cap: ${MAX_USAGE_PERCENT}% (checked at most every ${NIGHTSHIFT_USAGE_INTERVAL:-300}s)"
+    USAGE_INTERVAL="${NIGHTSHIFT_USAGE_INTERVAL:-360}"
+    USAGE_RETRY_DELAY="${NIGHTSHIFT_USAGE_RETRY_DELAY:-60}"
+    if ! [[ "$USAGE_INTERVAL" =~ ^[0-9]+$ && "$USAGE_RETRY_DELAY" =~ ^[0-9]+$ ]]; then
+      log "NIGHTSHIFT_USAGE_INTERVAL and NIGHTSHIFT_USAGE_RETRY_DELAY must be whole seconds — aborting run"
+      return 2
+    fi
+    log "subscription usage cap: ${MAX_USAGE_PERCENT}% (read at most every ${USAGE_INTERVAL}s)"
   fi
   # Announce the configured models before verify_findings makes the first agent call (ADR 0020):
   # the night's model and the review model (ADR 0044), stated rather than left to runs.jsonl.
@@ -2191,6 +2214,8 @@ main() {
     [ -n "$repo" ] || continue
     [ "$open" -ge "$MAX_OPEN" ] && { log "open-branch cap reached ($open/$MAX_OPEN) — stop"; stop_reason=backpressure; break; }
     [ "$made" -ge "$MAX_RUN_BRANCHES" ] && { log "safety ceiling ($MAX_RUN_BRANCHES) reached — stop"; stop_reason=ceiling; break; }
+    # Before each repo's recon and explore too, so a spent budget ends the pass, not only its fixes.
+    if over_budget; then log "  $BUDGET_WHY — stop before $(basename "$repo")"; stop_reason=budget; break; fi
 
     id="$RUNS_DIR/item-$(date +%s%N)"; mkdir -p "$id"
     echo "$repo" > "$id/repo"

@@ -25,23 +25,29 @@ account usage out of nightshift. Both point to the host as the reader.
 
 - `limits.max_usage_percent` (1–100, empty = no cap); `NIGHTSHIFT_MAX_USAGE_PERCENT`, when set,
   wins, and set empty switches the cap off.
-- `NIGHTSHIFT_USAGE_CMD` prints the used percentage of the window the host protects as its first
-  stdout line, a number with an optional `%`. It gets the night's adapter in `NIGHTSHIFT_AGENT`, a
-  closed stdin and `NIGHTSHIFT_USAGE_TIMEOUT` seconds (default 60). The host decides which window
-  counts, for example the higher of the five-hour and the seven-day window.
-- The check runs at every wall-clock check point: before each verify call, each pass and each fix.
-  It calls the command at most once per `NIGHTSHIFT_USAGE_INTERVAL` seconds (default 300).
+- `NIGHTSHIFT_USAGE_CMD` prints the used percentage (0–100) of the window the host protects as its
+  first stdout line, a number with an optional `%`. It gets the night's adapter in
+  `NIGHTSHIFT_AGENT`, a closed stdin and `NIGHTSHIFT_USAGE_TIMEOUT` seconds (default 60). The host
+  decides which window counts, for example the higher of the five-hour and the seven-day window.
+- Both budgets are checked before each verify call, each pass, each repo and each fix. The repo
+  check is new for the wall clock too: before it, a spent budget still let every remaining repo of
+  the pass run Recon and Explore.
+- The command runs at most once per `NIGHTSHIFT_USAGE_INTERVAL` seconds (default 360), counted from
+  its return. The usage endpoint behind the operator's reader refuses calls closer than five minutes.
 - A reading at or above the cap, rounded up to a whole percent, stops the night with
-  `stop_reason=budget`. A command that fails, hangs or prints no number stops it too: under a cap,
-  unknown usage is no licence to start the next stage.
-- A cap without a command refuses the night with exit 2 before any agent call.
+  `stop_reason=budget`. A read that fails, hangs or prints no number is retried once after
+  `NIGHTSHIFT_USAGE_RETRY_DELAY` seconds (default 60); a second failure stops the night too: under a
+  cap, unknown usage is no licence to start the next stage. The command's first stderr line goes to
+  the log.
+- A cap without a command, or an interval that is not whole seconds, refuses the night with exit 2
+  before any agent call.
 - Log and digest name which budget stopped the night and the reading.
 
 ## Consequences
 
 - The wall clock stays the second budget; either one stops the night.
-- A stage in flight finishes, so the reading can pass the cap by one stage. The cap needs headroom
-  below the point at which the operator wants the night to stop.
+- A stage in flight finishes, and a reading is up to one interval old. The reading can therefore pass
+  the cap by what the stages of one interval spend; the cap needs that much headroom.
 - A broken usage command stops nights with a visible digest line; the launcher's quota check, which
   goes on failure, stays as it is.
 - nightshift holds no credentials and calls no usage endpoint itself.

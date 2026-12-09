@@ -2,7 +2,7 @@
 set -euo pipefail
 unset GIT_CONFIG_COUNT  # a Fix stage exports the pre-push confinement hook this way; fixtures push main
 
-# Subscription usage cap (ADR 0047): the host's usage command is asked before each pass and each
+# Subscription usage cap (ADR 0047): the host's usage command is asked before each pass, repo and
 # fix; usage at or above the cap, or an unreadable answer, stops the night before the next
 # mutation with the reason in log and digest. A cap without a command refuses the night.
 
@@ -52,7 +52,7 @@ chmod +x "$TMP/usage.sh"
 
 run() { # tag [env...]
   local tag="$1"; shift
-  env T="$TMP" NIGHTSHIFT_USAGE_CMD="$TMP/usage.sh" NIGHTSHIFT_USAGE_INTERVAL=0 "$@" \
+  env T="$TMP" NIGHTSHIFT_USAGE_CMD="$TMP/usage.sh" NIGHTSHIFT_USAGE_INTERVAL=0 NIGHTSHIFT_USAGE_RETRY_DELAY=0 "$@" \
   RULEBOOK="$TMP/rulebook.yaml" NIGHTSHIFT_AGENT=mock NIGHTSHIFT_OPEN_PR=0 \
   NIGHTSHIFT_STATE_DIR="$TMP/state" NIGHTSHIFT_RUNS_DIR="$TMP/runs" \
   NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" \
@@ -73,9 +73,19 @@ grep -q "Stopped: subscription usage 90% reached the cap of 90%" "$(digest)" || 
 setup; echo '89.2 %' > "$TMP/answers"
 run B
 [ "$(branch_count)" -eq 0 ] || fail "89.2% passed a 90% cap" B
+grep -q "subscription usage 89.2% reached the cap of 90% — stop" "$TMP/err.B" || fail "89.2 % not read as 89.2" B
 
-# Low usage at the pass, the cap reached before the fix: the fix does not start.
+# A whole reading below the cap, written with zero decimals, does not round up.
+setup; echo '89.00' > "$TMP/answers"
+run B2
+[ "$(branch_count)" -eq 1 ] || fail "89.00% stopped a 90% cap" B2
+
+# Low usage at the pass, the cap reached before the repo or before the fix: neither starts.
 setup; printf '10\n95\n' > "$TMP/answers"
+run C0
+[ "$(branch_count)" -eq 0 ] || fail "a repo started past the cap" C0
+grep -q "subscription usage 95% reached the cap of 90% — stop before repo" "$TMP/err.C0" || fail "no stop before the repo" C0
+setup; printf '10\n10\n95\n' > "$TMP/answers"
 run C
 [ "$(branch_count)" -eq 0 ] || fail "a fix started past the cap" C
 grep -q "subscription usage 95% reached the cap of 90% — stop before fix" "$TMP/err.C" || fail "no stop before fix" C
@@ -96,11 +106,28 @@ setup; echo FAIL > "$TMP/answers"
 run F
 [ "$(branch_count)" -eq 0 ] || fail "shipped on unreadable usage" F
 grep -q "Stopped: subscription usage unreadable" "$(digest)" || fail "digest missing unreadable note" F
+grep -q "retrying in 0s" "$TMP/err.F" || fail "no retry before the unreadable stop" F
+
+# A number-less answer with exit 0 is unreadable too.
+setup; echo 'about half' > "$TMP/answers"
+run F2
+[ "$(branch_count)" -eq 0 ] || fail "shipped on a number-less answer" F2
+
+# One failed read followed by a good one: the retry rescues the night.
+setup; printf 'FAIL\n10\n' > "$TMP/answers"
+run F3
+[ "$(branch_count)" -eq 1 ] || fail "a single failed read stopped the night" F3
+
+# Both budgets spent: the time budget, checked first, is the named reason.
+setup; echo 95 > "$TMP/answers"
+run F4 NIGHTSHIFT_MAX_RUN_SECONDS=0
+grep -q "Stopped: time budget (0s) exhausted" "$(digest)" || fail "wrong reason with both budgets spent" F4
 
 # The env cap wins; an empty one switches the cap off.
 setup; echo 50 > "$TMP/answers"
 run G NIGHTSHIFT_MAX_USAGE_PERCENT=40
 [ "$(branch_count)" -eq 0 ] || fail "env cap 40 ignored at 50%" G
+grep -q "subscription usage 50% reached the cap of 40%" "$TMP/err.G" || fail "env cap 40 not the named cap" G
 setup; echo FAIL > "$TMP/answers"
 run H NIGHTSHIFT_MAX_USAGE_PERCENT=
 [ "$(branch_count)" -eq 1 ] || fail "empty env cap did not switch the cap off" H
@@ -110,6 +137,13 @@ setup
 rc=0; run I NIGHTSHIFT_USAGE_CMD= || rc=$?
 [ "$rc" -eq 2 ] || fail "cap without command: rc=$rc, want 2" I
 grep -q "NIGHTSHIFT_USAGE_CMD is not" "$TMP/err.I" || fail "cap without command: no reason" I
+
+# An env cap outside 1..100 or with a leading zero refuses the night.
+for bad in 0 090 101 x; do
+  setup
+  rc=0; run J NIGHTSHIFT_MAX_USAGE_PERCENT="$bad" || rc=$?
+  [ "$rc" -eq 2 ] || fail "env cap $bad: rc=$rc, want 2" J
+done
 
 # The parser refuses a cap outside 1..100.
 for bad in 0 101 high; do
