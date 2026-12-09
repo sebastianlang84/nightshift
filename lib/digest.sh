@@ -55,7 +55,7 @@ write_digest() { # made open status [advice]
     done
     [ "$status" = ceiling ] && echo "- **Stopped: run ceiling reached** (\`max_branches_per_run: ${MAX_RUN_BRANCHES:-?}\`) — no further branch was opened this run; any remaining work waits for the next night."
     [ "$status" = branch_inventory_unavailable ] && echo "- **Stopped: origin branch inventory unavailable.** The open-branch cap could not be checked."
-    [ "$status" = budget ] && echo "- **Stopped: time budget exhausted** (\`${MAX_RUN_SECONDS:-?}s\`) — the night ended on the spend cap, not for lack of work."
+    [ "$status" = budget ] && echo "- **Stopped: ${BUDGET_WHY:-time budget (${MAX_RUN_SECONDS:-?}s) exhausted}** — the night ended on the spend cap, not for lack of work."
     # An aborted night must say so, or its digest reads like a clean fleet. Name the agent that died
     # (run_agent records it) and the remedy; one that could not reach its model may be logged in
     # with its quota spent, so name both.

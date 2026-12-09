@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset GIT_CONFIG_COUNT  # a Fix stage exports the pre-push confinement hook this way; fixtures push main
+
+# Subscription usage cap (ADR 0047): the host's usage command is asked before each pass and each
+# fix; usage at or above the cap, or an unreadable answer, stops the night before the next
+# mutation with the reason in log and digest. A cap without a command refuses the night.
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+setup() {
+  rm -rf "$TMP/state" "$TMP/runs" "$TMP/digests" "$TMP/worktrees" "$TMP/remote.git" "$TMP/repo"
+  mkdir -p "$TMP/state" "$TMP/runs" "$TMP/digests" "$TMP/worktrees"
+  git init -q --bare "$TMP/remote.git"
+  git init -q -b main "$TMP/repo"
+  git -C "$TMP/repo" remote add origin "$TMP/remote.git"
+  printf '# Demo\n\nThis is teh demo.\n' > "$TMP/repo/README.md"
+  git -C "$TMP/repo" -c user.name=test -c user.email=test@localhost add -A
+  git -C "$TMP/repo" -c user.name=test -c user.email=test@localhost commit -q -m initial
+  git -C "$TMP/repo" push -q -u origin main
+  : > "$TMP/calls"
+}
+
+cat > "$TMP/rulebook.yaml" <<EOF
+branch_prefix: nightshift/
+limits:
+  max_open_branches: 5
+  max_usage_percent: 90
+recon:
+  enabled: false
+dimensions:
+  - docs
+repos:
+  - path: $TMP/repo
+    mode: branch-fix
+    test_cmd: true
+EOF
+
+# The usage command answers line N of $TMP/answers on its Nth call; past the end, the last line.
+cat > "$TMP/usage.sh" <<'EOF'
+#!/bin/sh
+echo x >> "$T/calls"
+n=$(wc -l < "$T/calls")
+line=$(sed -n "${n}p" "$T/answers")
+[ -n "$line" ] || line=$(tail -n 1 "$T/answers")
+[ "$line" != FAIL ] || exit 1
+echo "$line"
+EOF
+chmod +x "$TMP/usage.sh"
+
+run() { # tag [env...]
+  local tag="$1"; shift
+  env T="$TMP" NIGHTSHIFT_USAGE_CMD="$TMP/usage.sh" NIGHTSHIFT_USAGE_INTERVAL=0 "$@" \
+  RULEBOOK="$TMP/rulebook.yaml" NIGHTSHIFT_AGENT=mock NIGHTSHIFT_OPEN_PR=0 \
+  NIGHTSHIFT_STATE_DIR="$TMP/state" NIGHTSHIFT_RUNS_DIR="$TMP/runs" \
+  NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" \
+  "$ROOT/bin/nightshift.sh" >"$TMP/out.$tag" 2>"$TMP/err.$tag"
+}
+branch_count() { git --git-dir="$TMP/remote.git" for-each-ref 'refs/heads/nightshift/*' | wc -l; }
+digest() { ls -t "$TMP/digests"/*.md | head -1; }
+fail() { echo "test-usage-budget: $1" >&2; cat "$TMP/err.$2" >&2; exit 1; }
+
+# Usage at the cap: stop before any work, reason in log and digest.
+setup; echo 90 > "$TMP/answers"
+run A
+[ "$(branch_count)" -eq 0 ] || fail "shipped at the usage cap" A
+grep -q "subscription usage 90% reached the cap of 90% — stop" "$TMP/err.A" || fail "missing usage stop log" A
+grep -q "Stopped: subscription usage 90% reached the cap of 90%" "$(digest)" || fail "digest missing usage note" A
+
+# A fraction below the cap rounds up onto it.
+setup; echo '89.2 %' > "$TMP/answers"
+run B
+[ "$(branch_count)" -eq 0 ] || fail "89.2% passed a 90% cap" B
+
+# Low usage at the pass, the cap reached before the fix: the fix does not start.
+setup; printf '10\n95\n' > "$TMP/answers"
+run C
+[ "$(branch_count)" -eq 0 ] || fail "a fix started past the cap" C
+grep -q "subscription usage 95% reached the cap of 90% — stop before fix" "$TMP/err.C" || fail "no stop before fix" C
+
+# Low usage throughout: the night ships as usual.
+setup; echo 10 > "$TMP/answers"
+run D
+[ "$(branch_count)" -eq 1 ] || fail "low usage blocked shipping" D
+! grep -q "Stopped:" "$(digest)" || fail "stop note under low usage" D
+
+# The interval throttles the command: one call for the whole night.
+setup; echo 10 > "$TMP/answers"
+run E NIGHTSHIFT_USAGE_INTERVAL=3600
+[ "$(wc -l < "$TMP/calls")" -eq 1 ] || fail "usage command ran $(wc -l < "$TMP/calls") times inside one interval" E
+
+# A failing command counts as spent.
+setup; echo FAIL > "$TMP/answers"
+run F
+[ "$(branch_count)" -eq 0 ] || fail "shipped on unreadable usage" F
+grep -q "Stopped: subscription usage unreadable" "$(digest)" || fail "digest missing unreadable note" F
+
+# The env cap wins; an empty one switches the cap off.
+setup; echo 50 > "$TMP/answers"
+run G NIGHTSHIFT_MAX_USAGE_PERCENT=40
+[ "$(branch_count)" -eq 0 ] || fail "env cap 40 ignored at 50%" G
+setup; echo FAIL > "$TMP/answers"
+run H NIGHTSHIFT_MAX_USAGE_PERCENT=
+[ "$(branch_count)" -eq 1 ] || fail "empty env cap did not switch the cap off" H
+
+# A cap without a command refuses the night.
+setup
+rc=0; run I NIGHTSHIFT_USAGE_CMD= || rc=$?
+[ "$rc" -eq 2 ] || fail "cap without command: rc=$rc, want 2" I
+grep -q "NIGHTSHIFT_USAGE_CMD is not" "$TMP/err.I" || fail "cap without command: no reason" I
+
+# The parser refuses a cap outside 1..100.
+for bad in 0 101 high; do
+  printf 'limits:\n  max_usage_percent: %s\nrepos:\n  - path: /srv/x\n    mode: branch-fix\n    test_cmd: true\n' "$bad" > "$TMP/bad.yaml"
+  if python3 "$ROOT/lib/parse_rulebook.py" "$TMP/bad.yaml" >/dev/null 2>"$TMP/perr"; then
+    echo "test-usage-budget: parser accepted max_usage_percent: $bad" >&2; exit 1
+  fi
+  grep -q "limits.max_usage_percent must be an integer from 1 to 100" "$TMP/perr"
+done
+
+echo "test-usage-budget: ok"

@@ -1,6 +1,6 @@
 # ADR 0013 — wall-clock spend budget
 
-- Status: accepted
+- Status: accepted; amended by [ADR 0047](0047-the-night-stops-at-a-subscription-usage-cap.md), a subscription usage cap as second budget
 - Date: 2026-07-12
 
 ## Context
@@ -34,7 +34,7 @@ never a silent partial run.
    pass and again immediately before each fix (the only mutating stage). A read-only stage already in
    flight finishes; findings surfaced this pass stay recorded; but no new branch/fix starts once the
    budget is spent. The run ends with `stop_reason=budget`, surfaced in the digest scoreboard
-   ("Stopped: time budget exhausted") and the night-done log.
+   ("Stopped: time budget (Ns) exhausted") and the night-done log.
 
 ## Consequences
 

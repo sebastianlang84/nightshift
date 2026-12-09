@@ -138,6 +138,7 @@ load_rulebook() {
   MAX_FIX_ITER="${RB[limits.max_fix_iterations]}"
   rb_run_branches="${RB[limits.max_branches_per_run]}"
   RB_MAX_RUN_MINUTES="${RB[limits.max_run_minutes]}"
+  RB_MAX_USAGE_PERCENT="${RB[limits.max_usage_percent]}"
   TEST_TIMEOUT="${RB[limits.test_timeout_seconds]}"
   TEST_MEMORY_MB="${RB[limits.test_memory_mb]}"
   TEST_MAX_PROCS="${RB[limits.test_max_procs]}"
@@ -1729,7 +1730,7 @@ verify_findings() {
     if [ "$n" -ge "$MAX_VERIFY" ]; then
       log "verify: cap reached ($MAX_VERIFY) — the rest keep until the next night"; break
     fi
-    if over_budget; then log "verify: time budget exhausted — stop"; break; fi
+    if over_budget; then log "verify: $BUDGET_WHY — stop"; break; fi
     row=$(base64 -d <<<"$row")
     item=$(jq -r '.item' <<<"$row");        repo=$(jq -r '.repo' <<<"$row")
     fp=$(jq -r '.fingerprint' <<<"$row")
@@ -1965,12 +1966,47 @@ advise_branches() {
 }
 
 # --------------------------------------------------------------- spend budget ----
-# Wall-clock is the one budget signal that works identically for both first-party CLIs without a
-# metered API (ADR 0013). Enforced for the whole night: checked before each pass and before each
-# fix, so a read-only stage in flight finishes but no NEW mutation starts once the budget is spent.
-over_budget() { # 0 (true) iff a time budget is set and the run has reached it
-  [ -n "${MAX_RUN_SECONDS:-}" ] || return 1
-  [ "$(( $(date +%s) - ${RUN_START:-0} ))" -ge "$MAX_RUN_SECONDS" ]
+# Two night-wide budgets, checked before each pass, each verify call and each fix, so a stage in
+# flight finishes but no NEW one of those starts once either is spent: wall clock (ADR 0013) and the
+# subscription usage the host reports (ADR 0047). BUDGET_WHY names the one that stopped the night.
+BUDGET_WHY=""
+USAGE_CHECKED_AT=""
+over_budget() { # 0 (true) iff a configured budget is spent
+  [ -z "$BUDGET_WHY" ] || return 0
+  if [ -n "${MAX_RUN_SECONDS:-}" ] && [ "$(( $(date +%s) - ${RUN_START:-0} ))" -ge "$MAX_RUN_SECONDS" ]; then
+    BUDGET_WHY="time budget (${MAX_RUN_SECONDS}s) exhausted"
+    return 0
+  fi
+  usage_spent
+}
+
+# The host's NIGHTSHIFT_USAGE_CMD prints the used percentage of the subscription window it protects
+# as the first stdout line. At most one call per NIGHTSHIFT_USAGE_INTERVAL seconds (default 300).
+# A failing, hanging or non-numeric answer counts as spent: under a cap, unknown usage is no licence.
+usage_spent() {
+  [ -n "${MAX_USAGE_PERCENT:-}" ] || return 1
+  local now out rc=0 used
+  now=$(date +%s)
+  if [ -n "$USAGE_CHECKED_AT" ] && [ "$(( now - USAGE_CHECKED_AT ))" -lt "${NIGHTSHIFT_USAGE_INTERVAL:-300}" ]; then
+    return 1
+  fi
+  USAGE_CHECKED_AT=$now
+  out="$(NIGHTSHIFT_AGENT="$NIGHTSHIFT_AGENT" timeout -k 5 "${NIGHTSHIFT_USAGE_TIMEOUT:-60}" \
+    sh -c "$NIGHTSHIFT_USAGE_CMD" </dev/null 2>/dev/null)" || rc=$?
+  used="$(printf '%s\n' "$out" | head -n 1 | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]%]*$//')"
+  if [ "$rc" -ne 0 ] || ! [[ "$used" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    BUDGET_WHY="subscription usage unreadable (usage command rc=$rc)"
+    return 0
+  fi
+  log "subscription usage: ${used}% (cap ${MAX_USAGE_PERCENT}%)"
+  # Compared in whole percent rounded up, so 89.1 already meets a cap of 90.
+  local whole="${used%%.*}"
+  [ "$used" = "$whole" ] || [[ "${used#*.}" =~ ^0+$ ]] || whole=$((10#$whole + 1))
+  if [ "$((10#$whole))" -ge "$MAX_USAGE_PERCENT" ]; then
+    BUDGET_WHY="subscription usage ${used}% reached the cap of ${MAX_USAGE_PERCENT}%"
+    return 0
+  fi
+  return 1
 }
 
 # -------------------------------------------------- state/remote coherence ----
@@ -2063,6 +2099,20 @@ main() {
   if [ -z "$MAX_RUN_SECONDS" ] && [ -n "${RB_MAX_RUN_MINUTES:-}" ]; then
     MAX_RUN_SECONDS=$(( RB_MAX_RUN_MINUTES * 60 ))
   fi
+  # The usage cap: env wins, else the rulebook's max_usage_percent, else none. A cap needs a command
+  # to read the usage; refuse the night rather than run it uncapped (ADR 0047).
+  MAX_USAGE_PERCENT="${NIGHTSHIFT_MAX_USAGE_PERCENT-$RB_MAX_USAGE_PERCENT}"
+  if [ -n "$MAX_USAGE_PERCENT" ]; then
+    if ! [[ "$MAX_USAGE_PERCENT" =~ ^[1-9][0-9]*$ ]] || [ "$MAX_USAGE_PERCENT" -gt 100 ]; then
+      log "usage cap $MAX_USAGE_PERCENT is not a whole percentage from 1 to 100 — aborting run"
+      return 2
+    fi
+    if [ -z "${NIGHTSHIFT_USAGE_CMD:-}" ]; then
+      log "usage cap ${MAX_USAGE_PERCENT}% is set but NIGHTSHIFT_USAGE_CMD is not — aborting run"
+      return 2
+    fi
+    log "subscription usage cap: ${MAX_USAGE_PERCENT}% (checked at most every ${NIGHTSHIFT_USAGE_INTERVAL:-300}s)"
+  fi
   # Announce the configured models before verify_findings makes the first agent call (ADR 0020):
   # the night's model and the review model (ADR 0044), stated rather than left to runs.jsonl.
   log "agent=$NIGHTSHIFT_AGENT prefix=$BRANCH_PREFIX · cap: max $MAX_OPEN undecided ${BRANCH_PREFIX} branches · run ceiling $MAX_RUN_BRANCHES · fix iters $MAX_FIX_ITER"
@@ -2113,7 +2163,7 @@ main() {
   # stops on the time budget, on running out of new work, and on the subscription's 5h window.
   while true; do
     [ "$made" -ge "$MAX_RUN_BRANCHES" ] && { log "safety ceiling ($MAX_RUN_BRANCHES) reached — stop"; stop_reason=ceiling; break; }
-    if over_budget; then log "time budget (${MAX_RUN_SECONDS}s) exhausted — stop"; stop_reason=budget; break; fi
+    if over_budget; then log "$BUDGET_WHY — stop"; stop_reason=budget; break; fi
     # The single gate every pass goes through — it catches a credential failure raised by
     # verify_findings before the loop as well as one raised by any stage inside a previous pass.
     if [ -n "$AGENT_FATAL" ]; then stop_reason=agent_unavailable; break; fi
@@ -2306,7 +2356,7 @@ main() {
       fi
       # Spend budget: stop BEFORE starting a new fix (the only mutation). Findings already surfaced
       # this pass stay recorded; we simply do not open another branch once the budget is spent.
-      if over_budget; then log "  time budget exhausted — stop before fix"; stop_reason=budget; break; fi
+      if over_budget; then log "  $BUDGET_WHY — stop before fix"; stop_reason=budget; break; fi
       # The run ceiling binds per branch, here where one would be opened; a per-pass check alone lets
       # one repo overshoot. The item's remaining findings still run: a surfaced one opens no branch.
       if [ "$made" -ge "$MAX_RUN_BRANCHES" ]; then

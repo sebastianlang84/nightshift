@@ -37,6 +37,7 @@ LIMIT_KEYS = (
     "max_files_per_change",
     "max_lines_per_change",
     "max_run_minutes",
+    "max_usage_percent",
     "test_timeout_seconds",
     "test_memory_mb",
     "test_max_procs",
@@ -263,6 +264,14 @@ def load(path: str) -> dict:
     if mrm:
         mrm = _int(mrm, 1, "limits.max_run_minutes must be a positive integer")
     lim["max_run_minutes"] = mrm
+    # Subscription usage cap for the whole night (ADR 0047). Empty = no cap; the
+    # NIGHTSHIFT_MAX_USAGE_PERCENT env, when set, wins in bin/nightshift.sh.
+    mup = limits.get("max_usage_percent", "")
+    if mup:
+        mup = _int(mup, 1, "limits.max_usage_percent must be an integer from 1 to 100")
+        if int(mup) > 100:
+            raise SystemExit("limits.max_usage_percent must be an integer from 1 to 100")
+    lim["max_usage_percent"] = mup
     # Wall-clock ceiling for ONE repo's `test_cmd` (ADR 0022), so a hanging suite cannot eat the
     # night. 0 would time out every gate and silently ship nothing.
     tts = limits.get("test_timeout_seconds", "600")

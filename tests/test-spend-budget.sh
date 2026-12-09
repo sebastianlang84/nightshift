@@ -46,12 +46,12 @@ digest() { ls -t "$TMP/digests"/*.md | head -1; }
 run A 0
 [ "$(branch_count)" -eq 0 ] || { echo "shipped despite an exhausted budget" >&2; exit 1; }
 grep -q "time budget (0s) exhausted — stop" "$TMP/err.A" || { echo "missing budget stop log" >&2; cat "$TMP/err.A" >&2; exit 1; }
-grep -q "Stopped: time budget exhausted" "$(digest)" || { echo "digest missing budget note" >&2; cat "$(digest)" >&2; exit 1; }
+grep -q "Stopped: time budget (0s) exhausted" "$(digest)" || { echo "digest missing budget note" >&2; cat "$(digest)" >&2; exit 1; }
 
 # Generous budget: normal run ships, no budget note.
 run B 3600
 [ "$(branch_count)" -eq 1 ] || { echo "generous budget blocked shipping" >&2; cat "$TMP/err.B" >&2; exit 1; }
-! grep -q "Stopped: time budget exhausted" "$(digest)" || { echo "budget note under generous budget" >&2; exit 1; }
+! grep -q "Stopped: time budget" "$(digest)" || { echo "budget note under generous budget" >&2; exit 1; }
 
 # Parser rejects a malformed max_run_minutes.
 cat > "$TMP/bad.yaml" <<'EOF'

@@ -1,6 +1,6 @@
 # ADR 0003 — Subscription-safe execution
 
-- Status: accepted (design phase)
+- Status: accepted (design phase); the usage reading amended by [ADR 0047](0047-the-night-stops-at-a-subscription-usage-cap.md): a host command reads it, not an adapter's `budget_remaining()`
 - Date: 2026-07-08
 
 ## Context
