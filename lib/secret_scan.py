@@ -8,7 +8,8 @@ its message, the paths it adds or changes, and the lines it adds against its fir
 TEXT_FILE (text that leaves the host with the push, such as the pull request's title and body) is
 scanned whole. A match that also stands on a line the same commit removes was already in the
 base, so it is no new disclosure and does not count. A private key block's match is only its
-header, which a changed key keeps, so any file with added lines is searched whole for one. The diff is read with plumbing and
+header, which a changed key keeps, so any file with added lines is searched whole for key blocks
+(header through END line), and a block counts unless the same block is in the parent's file. The diff is read with plumbing and
 without textconv, so host git config and in-tree attributes cannot change what is scanned.
 
 Only formats with a fixed shape are matched (private key blocks and the token prefixes of the
@@ -100,6 +101,30 @@ def git(repo: str, *args: str) -> bytes:
                           check=True, capture_output=True).stdout
 
 
+PEM = PATTERNS[0][1]
+PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+
+
+def key_blocks(text_lines: list[str]) -> list[tuple[int, str]]:
+    """(line, block text) for each private key block, from its header through its END line (or
+    the file's end when it has none)."""
+    out = []
+    for i, s in enumerate(text_lines):
+        if PEM.search(s):
+            j = next((k for k in range(i, len(text_lines)) if PEM_END.search(text_lines[k])),
+                     len(text_lines) - 1)
+            out.append((i + 1, "\n".join(text_lines[i:j + 1])))
+    return out
+
+
+def old_blob(repo: str, parent: str, path: str) -> list[str]:
+    """The file at PARENT, or nothing when it did not exist there."""
+    if parent == EMPTY_TREE:
+        return []
+    r = subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{parent}:{path}"], capture_output=True)
+    return lines(git(repo, "cat-file", "blob", f"{parent}:{path}")) if r.returncode == 0 else []
+
+
 def scan_commit(repo: str, sha: str) -> list[str]:
     short = sha[:12]
     parents = git(repo, "rev-list", "--parents", "-n1", sha).decode().split()[1:]
@@ -123,9 +148,10 @@ def scan_commit(repo: str, sha: str) -> list[str]:
                 hits.append(f"{short} {where}:{n} {kind}")
     for path in dict.fromkeys(p for p, _, _ in added):
         where = "(a flagged path)" if any(matches(path)) else path
-        blob = lines(git(repo, "cat-file", "blob", f"{sha}:{path}"))
-        hits += [f"{short} {h}" for h in scan_text(blob, where)
-                 if h.rsplit(" ", 3)[-3:] == ["private", "key", "block"]]
+        before = {b for _, b in key_blocks(old_blob(repo, parent, path))}
+        hits += [f"{short} {where}:{n} private key block"
+                 for n, b in key_blocks(lines(git(repo, "cat-file", "blob", f"{sha}:{path}")))
+                 if b not in before]
     return hits
 
 

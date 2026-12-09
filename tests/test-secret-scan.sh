@@ -57,6 +57,9 @@ printf -- '-----BEGIN OPENSSH %s KEY-----\nfixture\n' PRIVATE > "$U/id"
 git -C "$U" "${G[@]}" add -A; git -C "$U" "${G[@]}" commit -q -m fixture; git -C "$U" update-ref refs/remotes/origin/main HEAD
 printf -- '-----BEGIN OPENSSH %s KEY-----\nreal\n' PRIVATE > "$U/id"
 case_commit swap && fail "a replaced private key passed"; expect_hit "id:1 private key block" "pem swap"
+# An unrelated edit to a file whose key block stays the same ships.
+sed -i '1i typo teh' "$U/id"   # the block has no END line, so it runs to the file's end
+case_commit typo || fail "an unchanged key block blocked an unrelated edit: $out"
 # Host config cannot change what is scanned: a textconv driver hides nothing, inter-hunk context breaks nothing.
 git -C "$U" config diff.hide.textconv true; git -C "$U" config diff.interHunkContext 5
 printf 'creds.txt diff=hide\n' > "$U/.gitattributes"; printf 'k %s\n' "$key" > "$U/creds.txt"

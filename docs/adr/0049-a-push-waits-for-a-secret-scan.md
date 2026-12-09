@@ -30,7 +30,8 @@ installed on the host.
 - A match that also stands on a line the same commit removes was already in the base: it is no new
   disclosure and does not count. A fix next to a fixture's test key therefore still ships. A
   private key block is the exception: its match is only the header, which stays when the key
-  under it is swapped, so every file with added lines is searched whole for one.
+  under it is swapped, so every file with added lines is searched whole for key blocks; a block
+  counts unless the same block, header through END line, is in the parent's version of the file.
 - `lib/secret_scan.py` matches fixed shapes only: private key blocks and the token formats of AWS,
   GitHub, Anthropic, OpenAI, OpenRouter, Slack, Google and Telegram. A shaped match is almost never a
   false alarm.
@@ -49,6 +50,6 @@ installed on the host.
   stages (M2), and a forge identity that can push only `nightshift/*` with `main` protected on the
   server.
 - A fix that moves an existing test key to a new line in another commit, or copies it, is blocked,
-  and so is any change to a file that holds a private key block; the digest shows it.
+  and so is a change inside a key block, or to a block without an END line; the digest shows it.
 
 Regression coverage: `tests/test-secret-scan.sh`.

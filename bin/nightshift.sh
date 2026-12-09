@@ -1683,7 +1683,8 @@ $(cat "$id/worknote.md")" >"$id/commit-hook.log" 2>&1 || crc=$?
   [ "$scan_rc" -ne 0 ] || python3 "$NIGHTSHIFT_HOME/lib/secret_scan.py" "$wt" "$sha" ${prtext[@]+"${prtext[@]}"} \
     >"$id/secret-scan.out" 2>"$id/secret-scan.err" || scan_rc=$?
   if [ "$scan_rc" -ne 0 ]; then
-    if [ "$scan_rc" -eq 1 ]; then
+    # rc 1 without a hit line is a crash before main (a syntax or import error), not a finding.
+    if [ "$scan_rc" -eq 1 ] && [ -s "$id/secret-scan.out" ]; then
       log "  $(basename "$repo"): secret scan found credentials in the commit — NOT pushed: $branch"
       sed 's/^/    secret: /' "$id/secret-scan.out" >&2 || true
     else
