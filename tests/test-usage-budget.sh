@@ -100,7 +100,14 @@ run K RULEBOOK="$TMP/rulebook-red.yaml" NIGHTSHIFT_ADVISORS=mock
 grep -q "subscription usage 95% reached the cap of 90% — fix stopped after 1 round(s)" "$TMP/err.K" || fail "no stop between fix rounds" K
 grep -q "branch advice skipped" "$TMP/err.K" || fail "branch advice ran after a budget stop" K
 grep -q "Stopped: subscription usage 95%" "$(digest)" || fail "digest missing the fix-round stop" K
-! grep -qs '"outcome":"abandoned"' "$TMP/state/ledger.jsonl" || fail "a budget stop recorded the finding as abandoned" K
+grep -q "_Skipped: subscription usage 95% reached the cap of 90%._" "$(digest)" || fail "digest does not say the advice was skipped" K
+[ "$(jq -sr '[.[] | select(.fingerprint != null and .outcome != "finding")] | map(.outcome) | join(",")' "$TMP/state/ledger.jsonl")" = stage-failed ] \
+  || fail "a budget-stopped fix is not recorded as one retryable stage-failed row" K
+
+# A wall-clock stop keeps the branch advice.
+setup; echo 10 > "$TMP/answers"
+run L NIGHTSHIFT_MAX_RUN_SECONDS=0 NIGHTSHIFT_ADVISORS=mock
+! grep -q "branch advice skipped" "$TMP/err.L" || fail "a wall-clock stop skipped the branch advice" L
 
 # Low usage throughout: the night ships as usual.
 setup; echo 10 > "$TMP/answers"

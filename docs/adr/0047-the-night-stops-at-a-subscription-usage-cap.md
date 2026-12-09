@@ -32,8 +32,9 @@ account usage out of nightshift. Both point to the host as the reader.
 - Both budgets are checked before each verify call, each pass, each repo, each fix and each further
   fix round. These checks are new for the wall clock too: before them, a spent budget still let every
   remaining repo of the pass run Recon and Explore, and a running item all its fix rounds. A fix
-  stopped this way records no ledger row, so the next night takes the finding up again. A night
-  stopped on a budget skips the branch advice.
+  stopped this way is recorded as `stage-failed`: unlatched, so a later night retries it. A night
+  the usage cap stopped skips the branch advice and says so in the digest; a wall-clock stop keeps
+  it.
 - The command runs at most once per `NIGHTSHIFT_USAGE_INTERVAL` seconds (default 360), counted from
   its return. The usage endpoint behind the operator's reader is documented to refuse calls closer
   than five minutes; the retry delay waits past that window too.

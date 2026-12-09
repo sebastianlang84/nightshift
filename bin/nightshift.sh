@@ -1970,6 +1970,7 @@ advise_branches() {
 # finishes but no NEW one of those starts once either is spent: wall clock (ADR 0013) and the
 # subscription usage the host reports (ADR 0047). BUDGET_WHY names the one that stopped the night.
 BUDGET_WHY=""
+USAGE_STOP=""   # set when the usage cap, not the wall clock, stopped the night
 USAGE_CHECKED_AT=""
 over_budget() { # 0 (true) iff a configured budget is spent
   [ -z "$BUDGET_WHY" ] || return 0
@@ -2009,7 +2010,7 @@ usage_spent() {
     sleep "$USAGE_RETRY_DELAY"
     if ! usage_read; then
       USAGE_CHECKED_AT=$(date +%s)
-      BUDGET_WHY="subscription usage unreadable (usage command rc=$USAGE_RC)"
+      BUDGET_WHY="subscription usage unreadable (usage command rc=$USAGE_RC)"; USAGE_STOP=1
       log "subscription usage unreadable again (rc=$USAGE_RC${USAGE_ERR:+: $USAGE_ERR})"
       return 0
     fi
@@ -2021,7 +2022,7 @@ usage_spent() {
   local whole="${used%%.*}"
   [ "$used" = "$whole" ] || [[ "${used#*.}" =~ ^0+$ ]] || whole=$((10#$whole + 1))
   if [ "$((10#$whole))" -ge "$MAX_USAGE_PERCENT" ]; then
-    BUDGET_WHY="subscription usage ${used}% reached the cap of ${MAX_USAGE_PERCENT}%"
+    BUDGET_WHY="subscription usage ${used}% reached the cap of ${MAX_USAGE_PERCENT}%"; USAGE_STOP=1
     return 0
   fi
   return 1
@@ -2525,8 +2526,9 @@ main() {
         ledger_append "$(basename "$fd")" "$repo" "$fp" "" "" "stage-failed" "$summary" "" "" "" "$dim" "" "$csig"
         log "  $(basename "$repo"): stage-failed — retryable ($fp)"
       elif [ "$gate" = budget ]; then
-        # Not a judgment on the finding: no row, so the next night takes it up again.
-        log "  $(basename "$repo"): $BUDGET_WHY — fix stopped after $iter round(s), not shipped ($fp)"
+        # Not a judgment on the finding: recorded like a failed stage, unlatched and retryable.
+        ledger_append "$(basename "$fd")" "$repo" "$fp" "" "" "stage-failed" "$summary" "" "" "" "$dim" "" "$csig"
+        log "  $(basename "$repo"): $BUDGET_WHY — fix stopped after $iter round(s), not shipped, retryable ($fp)"
       elif [ "$gate" = agent-fatal ]; then
         # ADR 0023: nothing derived from an unusable agent enters the ledger.
         log "  $(basename "$repo"): agent unavailable — no finding verdict recorded ($fp)"
@@ -2557,10 +2559,12 @@ main() {
     refresh_settled_branches
     { refresh_open_branch_refs && open=$(open_branch_count); } || open=unknown
   fi
-  # Branch advice is more agent calls; a night stopped on its budget skips it.
+  # Branch advice is more agent calls on the same subscription: a night the usage cap stopped skips
+  # it and says so in the digest. A wall-clock stop keeps it.
   local advice=""
-  if [ "$stop_reason" = budget ]; then
+  if [ -n "$USAGE_STOP" ] && resolve_advisors 2>/dev/null && [ "${#ADVISORS[@]}" -gt 0 ]; then
     log "branch advice skipped: $BUDGET_WHY"
+    advice="$(printf '\n## Independent branch review\n_Skipped: %s._\n' "$BUDGET_WHY")"
   else
     advice="$(advise_branches)"
   fi
