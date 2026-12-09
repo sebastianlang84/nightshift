@@ -21,15 +21,19 @@ base, and the digest did not show the unknown count at all.
 2. Every reconcile verdict names its evidence in `reason` (for example "an equal patch is in the
    base (squash or rebase merge)" or "the pull request was closed unmerged") and carries a source:
    `merge-job` when the merge job's state (`NIGHTSHIFT_MERGE_STATE`, default
-   `~/.agents/state/nightshift-merge/state.json`) records the branch as merged by it, else
+   `~/.agents/state/nightshift-merge/state.json`) records the branch as merged by it with the
+   shipped sha (the job stores the full fix sha it merged: 28 of 28 merged entries on 2026-12-09
+   matched the ledger; an entry without a sha matches by branch), else
    `reconcile` — git shows that the fix landed, not who merged it. Manual verdicts keep `manual`.
    The held rules of ADR 0007 still look only at `manual`.
 3. The digest adds "Merges by source": a human verdict, the merge job, found in git with the merger
-   not recorded, and no source recorded. A verdict written before this change counts for the merge
-   job when the job's state names its branch.
+   not recorded, and no source recorded. A verdict with no source or with `reconcile` counts for
+   the merge job when the job's state names its branch and sha, since the job may record a merge
+   after the harvest that wrote the verdict.
 4. The survival probe measures a fix whose commit is not in the base on the base commit with the
    same `git patch-id` and records it as `landed_as`. A squash that adds other changes has no equal
-   patch and stays `unknown`. The digest's survival line names the unknown count.
+   patch and stays `unknown`; that answer is cached once the window has matured, a failed search
+   is not. The digest's survival line names the unknown count, also when nothing was measured.
 
 ## Consequences
 

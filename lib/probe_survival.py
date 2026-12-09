@@ -108,33 +108,41 @@ def fate(repo: str, sha: str, cutoff: str, ranges: dict[str, list[tuple[int, int
     return kept, removed
 
 
-def patch_id(repo: str, rev_range: list[str]) -> list[tuple[str, str]]:
-    """(patch-id, commit) for each non-merge commit `git log -p` lists for REV_RANGE."""
+def patch_id(repo: str, rev_range: list[str]) -> list[tuple[str, str]] | None:
+    """(patch-id, commit) for each non-merge commit `git log -p` lists for REV_RANGE; None when
+    git failed, so a failure is not mistaken for "no such patch"."""
     log = git(repo, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff", "--format=commit %H",
               *rev_range)
-    if log.returncode != 0 or not log.stdout:
+    if log.returncode != 0:
+        return None
+    if not log.stdout:
         return []
     p = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=log.stdout,
                        capture_output=True, text=True, errors="replace")
+    if p.returncode != 0:
+        return None
     return [tuple(line.split()[:2]) for line in p.stdout.splitlines() if len(line.split()) >= 2]
 
 
 NO_PATCH = "fix not in the base at the cutoff, nor a commit with its patch"
 
 
-def landed_commit(repo: str, sha: str, cutoff: str) -> str | None:
-    """The base commit up to CUTOFF whose patch equals the fix's, or None. A squash of the fix
-    alone keeps its patch; a squash that adds other changes does not, and stays unknown."""
+def landed_commit(repo: str, sha: str, cutoff: str) -> tuple[str | None, bool]:
+    """(the base commit up to CUTOFF whose patch equals the fix's, or None; whether the search
+    ran). A squash of the fix alone keeps its patch; a squash that adds other changes does not,
+    and stays unknown. Only a search that ran may be cached as a final miss."""
     own = patch_id(repo, ["-1", sha])
+    if own is None:
+        return None, False
     if not own:
-        return None
-    since = git(repo, "merge-base", sha, cutoff).stdout.strip()
-    if not since:
-        return None
-    for pid, commit in patch_id(repo, [f"{since}..{cutoff}"]):
-        if pid == own[0][0]:
-            return commit
-    return None
+        return None, True
+    mb = git(repo, "merge-base", sha, cutoff)
+    if mb.returncode != 0:
+        return None, mb.returncode == 1     # 1 = no common ancestor, a final answer
+    found = patch_id(repo, [f"{mb.stdout.strip()}..{cutoff}"])
+    if found is None:
+        return None, False
+    return next((commit for pid, commit in found if pid == own[0][0]), None), True
 
 
 # The line `git revert` writes, also for a merge (`..., reversing changes made to ...`).
@@ -179,7 +187,9 @@ def measure(row: dict, base_ref: str | None, window: int, now: datetime) -> dict
     if not cutoff:
         return {**rec, "state": "unknown", "why": "base has no commit before the cutoff"}
     if git(repo, "merge-base", "--is-ancestor", sha, cutoff).returncode != 0:
-        landed = landed_commit(repo, sha, cutoff)
+        landed, searched = landed_commit(repo, sha, cutoff)
+        if not searched:
+            return {**rec, "state": "unknown", "why": "the patch search failed"}
         if not landed:
             # The cutoff no longer moves, so this answer is final and cached like a measurement.
             return {**rec, "state": "unknown", "window_days": window, "cutoff": cutoff,

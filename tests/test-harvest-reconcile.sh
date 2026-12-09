@@ -175,10 +175,13 @@ for st in MERGED CLOSED OPEN unavailable; do
   ship "$TMP/repoA" "$BR_A-pr-$st" "$SHA_A" "https://example.test/pull/$st"
 done
 ship "$TMP/repoA" "$BR_A-pr-fix" "$SHA_A" "https://example.test/pull/fix/MERGED"
+ship "$TMP/repoA" "$BR_A-pr-nosha" "" "https://example.test/pull/nosha/MERGED"
+ship "$TMP/repoA" "$BR_A-pr-job" "$SHA_A" "https://example.test/pull/job/MERGED"
 # The job's state names both PR merges, but for another sha or not as merged: neither is its merge.
 jq -n --arg r "$TMP/repoA" --arg b "$BR_A" \
   '{($r+"\t"+$b+"-pr-MERGED"): {result: "merged", sha: "0000000"},
-    ($r+"\t"+$b+"-pr-fix"): {result: "fix", sha: "x"}}' > "$TMP/merge.json"
+    ($r+"\t"+$b+"-pr-fix"): {result: "fix", sha: "x"},
+    ($r+"\t"+$b+"-pr-job"): {result: "merged"}}' > "$TMP/merge.json"
 
 HIDE_SHA_A=1 PATH="$TMP/bin:$PATH" NIGHTSHIFT_MERGE_STATE="$TMP/merge.json" \
 STATE_DIR="$TMP/state" LEDGER="$LEDGER" RULEBOOK="$TMP/rulebook.yaml" \
@@ -194,7 +197,10 @@ grep -qE "$BR_A +merged +-> +skip" "$TMP/harvest-missing.out" \
 meta="$(jq -rs --arg b "$BR_A-pr-CLOSED" '[.[]|select(.outcome=="verdict" and .branch==$b)]|last|"\(.source)|\(.reason)"' "$LEDGER")"
 [ "$meta" = "reconcile|the pull request was closed unmerged" ] \
   || { echo "D: a drop must name its evidence: $meta" >&2; exit 1; }
-for b in "$BR_A-pr-MERGED" "$BR_A-pr-fix"; do
+# A shipped row without a sha is not the job's merge either; an entry without a sha matches by branch.
+meta="$(jq -rs --arg b "$BR_A-pr-job" '[.[]|select(.outcome=="verdict" and .branch==$b)]|last|"\(.verdict)|\(.source)"' "$LEDGER")"
+[ "$meta" = "merged|merge-job" ] || { echo "D: a sha-less job entry should match by branch: $meta" >&2; exit 1; }
+for b in "$BR_A-pr-MERGED" "$BR_A-pr-fix" "$BR_A-pr-nosha"; do
   meta="$(jq -rs --arg b "$b" '[.[]|select(.outcome=="verdict" and .branch==$b)]|last|"\(.verdict)|\(.source)"' "$LEDGER")"
   [ "$meta" = "merged|reconcile" ] || { echo "D: $b is no merge-job merge: $meta" >&2; exit 1; }
 done

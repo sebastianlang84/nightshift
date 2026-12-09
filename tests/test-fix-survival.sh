@@ -116,6 +116,18 @@ jq -e '.items[] | select(.item=="i-mixed") | .marker == 1 and .cutoff != null' "
 [ "$(got held)" = "measured true false" ] || fail "a matured measurement was recomputed"
 [ "$(jq -r '.items[] | select(.item=="i-held") | .cutoff' "$S")" = "$cutoff" ] || fail "the cutoff moved"
 
+# The digest's survival line (lib/digest.sh) names unmeasurable fixes, also when none was measured.
+prog="$(python3 -c 'import sys; t=open(sys.argv[1]).read(); a=t.index("[ -f \"$SURVIVAL_SNAPSHOT\" ] && jq -r \x27")+len("[ -f \"$SURVIVAL_SNAPSHOT\" ] && jq -r \x27"); print(t[a:t.index("\x27 \"$SURVIVAL_SNAPSHOT\"", a)])' "$ROOT/lib/digest.sh")"
+line() { jq -r "$prog" <<<"$1"; }
+z='"held":0,"reverted":0,"removed":0'
+[ "$(line '{"window_days":30,"repos":{"a":{"measured":0,'"$z"',"unknown":2}}}')" \
+  = "- fixes that held 30 days after merge: none measured yet — 2 not measurable (\`harvest.sh survival\` says why)" ] \
+  || fail "digest line with unknowns only: $(line '{"window_days":30,"repos":{"a":{"measured":0,'"$z"',"unknown":2}}}')"
+[ "$(line '{"window_days":30,"repos":{"a":{"measured":2,"held":1,"reverted":0,"removed":0,"unknown":1}}}')" \
+  = "- fixes that held 30 days after merge: a 1/2 — 1 not measurable (\`harvest.sh survival\` says why)" ] \
+  || fail "digest line with measured and unknown"
+[ -z "$(line '{"window_days":30,"repos":{"a":{"measured":0,'"$z"',"unknown":0}}}')" ] || fail "digest line without data"
+
 # A repo outside the rulebook is unknown, never guessed.
 python3 "$ROOT/lib/probe_survival.py" --ledger "$L" --out "$TMP/none.json" >/dev/null
 [ "$(jq '[.items[] | select(.state=="measured")] | length' "$TMP/none.json")" -eq 0 ] \

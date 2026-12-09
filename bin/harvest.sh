@@ -469,7 +469,8 @@ while IFS=$'\x1f' read -r item repo fp branch sha pr_url; do
     # else reconcile — git shows that it landed, not who merged it.
     src=reconcile
     job_sha="${MERGE_JOB_MERGED[$verdict_key]:-}"
-    [ "$now" = merged ] && { [ "$job_sha" = - ] || [ "$job_sha" = "$sha" ]; } && src=merge-job
+    [ "$now" = merged ] && [ -n "$job_sha" ] && { [ "$job_sha" = - ] || [ "$job_sha" = "$sha" ]; } \
+      && src=merge-job
     if [ "$DRYRUN" -eq 0 ]; then append_verdict "$item" "$repo" "$fp" "$branch" "$sha" "$now" "$why" "$src"; fi
     changed=$((changed + 1))
   fi
