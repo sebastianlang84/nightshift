@@ -14,6 +14,10 @@ unset GIT_CONFIG_COUNT  # a Fix stage exports the pre-push confinement hook this
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# The host's global and system config stay out: a global core.hooksPath (a machine-wide secret
+# scan) would run its own hooks in these fixture repos.
+: > "$TMP/gitconfig"
+export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
 
 NIGHTSHIFT_SOURCED=1 source "$ROOT/bin/nightshift.sh" 2>/dev/null
 

@@ -9,10 +9,14 @@ unset GIT_CONFIG_COUNT  # a Fix stage exports the pre-push confinement hook this
 #
 # `--template=` is deliberate: this host installs pre-commit/pre-push into every new repo via
 # init.templateDir, which would make an "ungated repo" case impossible to construct otherwise.
+# For the same reason the host's global and system config are shut out: a global core.hooksPath
+# (a machine-wide secret scan) is a real gate, and would leave no repo ungated.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+: > "$TMP/gitconfig"
+export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
 
 mk() { git init -q --template= -b main "$1"; }
 mkdir -p "$TMP/item"

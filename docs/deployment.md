@@ -342,6 +342,12 @@ Use `NIGHTSHIFT_CLAUDE_SETTING_SOURCES` to select the settings scopes.
   It is the class of rot nightshift itself kept reporting as findings. `--no-verify` bypasses it.
   `core.hooksPath` replaces `.git/hooks` entirely. If the clone already has hooks there,
   call `.githooks/pre-commit` from the existing `.git/hooks/pre-commit` instead.
+  The repo setting also hides a global or system `core.hooksPath`, so after the doc check the hook
+  runs that path's `pre-commit` (for example a machine-wide secret scan), unless it points back
+  at `.githooks` itself; its rejection rejects the commit. A configured path that is missing, or
+  whose `pre-commit` is not executable, rejects the commit too; a directory without one is skipped,
+  as git skips it. The doc checker is taken from beside the hook, not from the tree being committed. Called from `.git/hooks`, the hook does not chain: there the
+  global hook has already run.
   This is unrelated to `hooks/`, which is the agent confinement and is never installed into a clone.
 - The hook applies to the runner's own commits too, when nightshift services this repo — and the Fix
   stage is told about it up front (`stage_prompt`), so a doc-breaking fix is corrected before the

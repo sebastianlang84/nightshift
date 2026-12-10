@@ -8,12 +8,19 @@
 #
 # Only the fast doc check runs here. The full suite belongs in CI and the ADR 0022 ship gate: a
 # pre-commit hook people disable because it is slow protects nothing.
+#
+# A repository core.hooksPath hides the user's global one, so after the doc check this hook hands
+# over to the global (or system) pre-commit, e.g. a machine-wide secret scan. The path comes from
+# git config at run time; the repo names none.
 
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
+own_dir="$(cd "$(dirname "$0")" && pwd -P)"
 
-if ! python3 "$ROOT/lib/check_docs.py" "$ROOT"; then
+# The checker comes from beside this hook, not from the tree being committed: with an absolute
+# core.hooksPath, the runner's finalize commits a candidate worktree, whose lib/ the candidate wrote.
+if ! python3 "$own_dir/../lib/check_docs.py" "$ROOT"; then
   cat >&2 <<'MSG'
 
 pre-commit: REJECTED — the docs name something that is not there any more.
@@ -26,3 +33,28 @@ Emergency bypass: git commit --no-verify
 MSG
   exit 1
 fi
+
+# Chain to the global (else system) hooks path that this repo's core.hooksPath hides. Only when
+# git really ran this directory as its hooks path: reached through .git/hooks from a global
+# dispatcher, the global hook has already run. The variable stops the cycle
+# .githooks -> global dispatcher -> .git/hooks -> .githooks when both are set up.
+[ -z "${NIGHTSHIFT_DEV_HOOK_CHAINED:-}" ] || exit 0
+effective="$(cd "$(git rev-parse --git-path hooks)" 2>/dev/null && pwd -P || true)"
+[ "$effective" = "$own_dir" ] || exit 0
+for scope in --global --system; do
+  outer="$(git config "$scope" --includes --type=path --get core.hooksPath 2>/dev/null || true)"
+  [ -n "$outer" ] || continue
+  outer_dir="$(cd "$outer" 2>/dev/null && pwd -P || true)"
+  [ "$outer_dir" = "$own_dir" ] && exit 0
+  # As git does: a hooks directory without a pre-commit has nothing to run. A missing directory or
+  # a pre-commit that cannot execute is a configured check being skipped, so it rejects.
+  if [ -z "$outer_dir" ] || { [ -e "$outer_dir/pre-commit" ] && [ ! -x "$outer_dir/pre-commit" ]; }; then
+    echo "pre-commit: REJECTED — $scope core.hooksPath is '$outer', but its pre-commit cannot run." >&2
+    echo "Fix the path or the hook; a configured machine-wide check must not be skipped silently." >&2
+    exit 1
+  fi
+  [ -e "$outer_dir/pre-commit" ] || exit 0
+  export NIGHTSHIFT_DEV_HOOK_CHAINED=1
+  exec "$outer_dir/pre-commit" "$@"
+done
+exit 0

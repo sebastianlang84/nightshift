@@ -205,7 +205,7 @@ git_pointer_ok() { # repo worktree -> 0 if `$wt/.git` is exactly the pointer thi
 # the git dir's hooks.
 worktree_hook_args() { # repo worktree -> `-c core.hooksPath=…` if the repo's hooks live in the worktree
   local repo="$1" wt="$2" hp common rp
-  hp="$(git -C "$wt" config --get core.hooksPath 2>/dev/null || true)"
+  hp="$(git -C "$wt" config --type=path --get core.hooksPath 2>/dev/null || true)"
   [ -n "$hp" ] || return 0                      # unset: git uses <gitdir>/hooks, outside the worktree
   case "$hp" in /*) rp="$hp" ;; *) rp="$wt/$hp" ;; esac
   rp="$(realpath -m -- "$rp" 2>/dev/null || printf '%s' "$rp")"

@@ -690,7 +690,7 @@ if it is genuinely ONE coherent, reviewable improvement — never bundle unrelat
     [ -n "${changelog:-}" ] && gates="$gates
 - \`$changelog\` is present — a user-visible change is expected to carry an entry. Match the file's
   own format and add to its newest/unreleased section; do not invent a release."
-    hooks="$(git -C "$wd" config core.hooksPath 2>/dev/null || true)"
+    hooks="$(git -C "$wd" config --type=path --get core.hooksPath 2>/dev/null || true)"
     # A RELATIVE `core.hooksPath` (`.githooks`) resolves against the working tree, not the Runner's
     # cwd; testing it as-is would miss the hook.
     case "$hooks" in "" ) ;; /* ) ;; * ) hooks="$wd/$hooks" ;; esac
@@ -703,7 +703,7 @@ if it is genuinely ONE coherent, reviewable improvement — never bundle unrelat
     # promising a gate that never executes. Same rule as worktree_hook_args: only a CONFIGURED
     # core.hooksPath is redirected.
     local hooks_r wd_r inwt=0
-    if [ -n "$(git -C "$wd" config core.hooksPath 2>/dev/null || true)" ]; then
+    if [ -n "$(git -C "$wd" config --type=path --get core.hooksPath 2>/dev/null || true)" ]; then
       hooks_r="$(realpath -m -- "$hooks" 2>/dev/null || printf '%s' "$hooks")"
       wd_r="$(realpath -m -- "$wd" 2>/dev/null || printf '%s' "$wd")"
       if [ "$hooks_r" = "$wd_r" ] || [ "${hooks_r#"$wd_r"/}" != "$hooks_r" ]; then inwt=1; fi
