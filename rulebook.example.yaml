@@ -53,7 +53,7 @@ limits:
 #
 # agent:
 #   primary: codex
-#   codex_model: gpt-6.2-astra
+#   codex_model: gpt-6.3-astra
 #   codex_effort: high
 #   advisors: codex
 #

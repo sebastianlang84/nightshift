@@ -107,7 +107,7 @@ In the host's untracked `rulebook.yaml`, uncomment one of the two agent blocks i
 ```yaml
 agent:
   primary: codex
-  codex_model: gpt-6.2-astra
+  codex_model: gpt-6.3-astra
   codex_effort: high
   advisors: codex
 ```

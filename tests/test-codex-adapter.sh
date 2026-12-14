@@ -28,7 +28,7 @@ recon:
 agent:
   primary: codex
   advisors: codex
-  codex_model: gpt-6.2-astra
+  codex_model: gpt-6.3-astra
   codex_effort: high
 dimensions:
   - correctness
@@ -69,7 +69,7 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
-[[ "$model" = gpt-6.2-astra && "$effort" = high && "$approval" = never &&
+[[ "$model" = gpt-6.3-astra && "$effort" = high && "$approval" = never &&
    "$ephemeral" = 1 && "$ignore_config" = 1 && "$ignore_rules" = 1 && "$strict_config" = 1 ]]
 [[ "$GIT_CONFIG_COUNT" = 1 && "$GIT_CONFIG_KEY_0" = core.hooksPath && "$GIT_CONFIG_VALUE_0" = "$EXPECTED_HOOKS" ]]
 prompt=$(cat)
@@ -93,7 +93,7 @@ case "$prompt" in
   *) exit 2 ;;
 esac
 # Event stream shape the adapter mines for telemetry: the model ID is announced once by the
-# thread/session event and deliberately DIFFERS from the --model flag ("gpt-6.2-astra"), proving
+# thread/session event and deliberately DIFFERS from the --model flag ("gpt-6.3-astra"), proving
 # runs.jsonl records the model the CLI reports, not the one nightshift asked for. Codex's
 # `input_tokens` includes `cached_input_tokens` and it reports no cost or cache-creation count.
 printf '%s\n' '{"type":"thread.started","thread_id":"t1","model":"gpt-5-codex-test"}'
@@ -112,7 +112,7 @@ NIGHTSHIFT_STATE_DIR="$TMP/state" NIGHTSHIFT_RUNS_DIR="$TMP/runs" \
 NIGHTSHIFT_DIGEST_DIR="$TMP/digests" NIGHTSHIFT_WORKTREES="$TMP/worktrees" \
 "$ROOT/bin/nightshift.sh" >"$TMP/log" 2>&1 || { cat "$TMP/log" >&2; exit 1; }
 grep -q 'agent=codex ' "$TMP/log"
-grep -q 'codex model: gpt-6.2-astra (from rulebook agent.codex_model)' "$TMP/log"
+grep -q 'codex model: gpt-6.3-astra (from rulebook agent.codex_model)' "$TMP/log"
 grep -q 'codex effort: high' "$TMP/log"
 
 branch=$(git --git-dir="$TMP/remote.git" for-each-ref --format='%(refname:short)' 'refs/heads/nightshift/*')
@@ -175,7 +175,7 @@ chmod +x "$TMP/ubin/codex"
     done
     case "$stage" in
       review|advise) expected=codex-review ;;
-      *) expected=gpt-6.2-astra ;;
+      *) expected=gpt-6.3-astra ;;
     esac
     [ "$model" = "$expected" ] || fail "$stage requested $model"
     expected=read-only; [ "$stage" != fix ] || expected=workspace-write
