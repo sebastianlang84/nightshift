@@ -115,7 +115,8 @@ run_dry_run() {
   [ -n "$sb" ] && [ -d "$sb" ] || { tail -40 "$out" >&2; fail "$mode: no sandbox directory reported"; }
 
   [ -s "$sb/state/ledger.jsonl" ] || {
-    tail -60 "$out" >&2; tail -n 60 "$sb"/logs/*.log >&2 || true
+    tail -60 "$out" >&2
+    find "$sb/runs" -name '*tests.log' -exec tail -n 40 {} + >&2 || true
     fail "$mode: no sandbox ledger"
   }
   [ -n "$(find "$sb/digests" -name '*.md' 2>/dev/null)" ] || fail "$mode: no sandbox digest"
