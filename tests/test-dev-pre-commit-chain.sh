@@ -3,6 +3,7 @@
 # core.hooksPath hides (e.g. a machine-wide secret scan and subject check). They must not loop, must
 # not skip a configured global hook silently, and must not chain again when reached through .git/hooks.
 set -euo pipefail
+unset GIT_CONFIG_COUNT  # a Fix stage exports the pre-push confinement hook this way
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
