@@ -138,6 +138,16 @@ if git -C "$repo" commit -qam noexec 2>/dev/null; then
   echo "non-executable global pre-commit was skipped silently" >&2; exit 1
 fi
 
+# 5d. a hook whose symlink target is gone (the real global hooks are links to one dispatcher) rejects
+for hook in pre-commit commit-msg; do
+  rm -rf "$TMP/dangling"; mkdir "$TMP/dangling"; ln -s dispatch "$TMP/dangling/$hook"
+  git config --global core.hooksPath "$TMP/dangling"
+  if out="$(git -C "$repo" commit -qam dangling 2>&1)"; then
+    echo "dangling global $hook was skipped silently" >&2; exit 1
+  fi
+  grep -q "its $hook cannot run" <<<"$out" || { echo "dangling $hook: wrong rejection: $out" >&2; exit 1; }
+done
+
 # 6. no global hooks path: the doc check alone decides
 git config --global --unset core.hooksPath
 git -C "$repo" commit -qam plain || { echo "commit without global hooks failed" >&2; exit 1; }

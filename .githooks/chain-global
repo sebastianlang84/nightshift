@@ -23,7 +23,8 @@ for scope in --global --system; do
   [ "$outer_dir" = "$own_dir" ] && exit 0
   # As git does: a hooks directory without this hook has nothing to run. A missing directory or
   # a hook that cannot execute is a configured check being skipped, so it rejects.
-  if [ -z "$outer_dir" ] || { [ -e "$outer_dir/$name" ] && [ ! -x "$outer_dir/$name" ]; }; then
+  # -L also catches a link whose target is gone.
+  if [ -z "$outer_dir" ] || { [ -e "$outer_dir/$name" -o -L "$outer_dir/$name" ] && [ ! -x "$outer_dir/$name" ]; }; then
     echo "$name: REJECTED — $scope core.hooksPath is '$outer', but its $name cannot run." >&2
     echo "Fix the path or the hook; a configured machine-wide check must not be skipped silently." >&2
     exit 1
