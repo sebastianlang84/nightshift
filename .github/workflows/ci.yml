@@ -50,6 +50,20 @@ jobs:
       - name: Allow unprivileged user namespaces (runner-local)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
+      # Ubuntu's own AppArmor profile for bwrap forbids a sandbox inside a sandbox, and
+      # tests/test-schedule-dry-run.sh starts the ship gate inside one. Unload it on this throwaway VM.
+      # The nested probe runs before and after, so the log shows whether the profile is the cause.
+      - name: Allow nested bubblewrap (runner-local)
+        run: |
+          nested() { bwrap --unshare-user --ro-bind / / --proc /proc --dev /dev \
+                       bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev /bin/true; }
+          nested && echo "nested bwrap works as shipped" || echo "nested bwrap blocked as shipped"
+          sudo grep -i bwrap /sys/kernel/security/apparmor/profiles || echo "no bwrap profile loaded"
+          for profile in /etc/apparmor.d/*bwrap*; do
+            [ ! -f "$profile" ] || sudo apparmor_parser -R "$profile"
+          done
+          nested || { echo "::error::bubblewrap cannot nest on this runner — the dry-run test cannot run"; exit 1; }
+
       # Unprivileged user namespaces are kernel policy, not a package. If this runner refuses them,
       # the sandbox tests would SKIP and a change to the ship-gate sandbox would go green untested,
       # so the job fails here instead. The documented opt-out (NIGHTSHIFT_TEST_SANDBOX=none) is for
