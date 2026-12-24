@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# nightshift DEVELOPMENT hook: no check of its own, it hands over to the global commit-msg that this
+# repo's core.hooksPath hides, e.g. a machine-wide subject check (see chain-global).
+exec "$(dirname "$0")/chain-global" commit-msg "$@"

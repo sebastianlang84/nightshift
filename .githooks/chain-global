@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Usage: chain-global <hook name> [hook arguments]. Not a git hook itself; the hooks beside it exec it.
+#
+# A repository core.hooksPath hides the user's global one, so this runs the global (or system) hook
+# of the same name. The path comes from git config at run time; the repo names none.
+
+set -euo pipefail
+
+name="$1"; shift
+own_dir="$(cd "$(dirname "$0")" && pwd -P)"
+
+# Chain to the global (else system) hooks path that this repo's core.hooksPath hides. Only when
+# git really ran this directory as its hooks path: reached through .git/hooks from a global
+# dispatcher, the global hook has already run. The variable stops the cycle
+# .githooks -> global dispatcher -> .git/hooks -> .githooks when both are set up.
+[ -z "${NIGHTSHIFT_DEV_HOOK_CHAINED:-}" ] || exit 0
+effective="$(cd "$(git rev-parse --git-path hooks)" 2>/dev/null && pwd -P || true)"
+[ "$effective" = "$own_dir" ] || exit 0
+for scope in --global --system; do
+  outer="$(git config "$scope" --includes --type=path --get core.hooksPath 2>/dev/null || true)"
+  [ -n "$outer" ] || continue
+  outer_dir="$(cd "$outer" 2>/dev/null && pwd -P || true)"
+  [ "$outer_dir" = "$own_dir" ] && exit 0
+  # As git does: a hooks directory without this hook has nothing to run. A missing directory or
+  # a hook that cannot execute is a configured check being skipped, so it rejects.
+  if [ -z "$outer_dir" ] || { [ -e "$outer_dir/$name" ] && [ ! -x "$outer_dir/$name" ]; }; then
+    echo "$name: REJECTED — $scope core.hooksPath is '$outer', but its $name cannot run." >&2
+    echo "Fix the path or the hook; a configured machine-wide check must not be skipped silently." >&2
+    exit 1
+  fi
+  [ -e "$outer_dir/$name" ] || exit 0
+  export NIGHTSHIFT_DEV_HOOK_CHAINED=1
+  exec "$outer_dir/$name" "$@"
+done
+exit 0

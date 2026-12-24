@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# .githooks/pre-commit hands over to the global core.hooksPath pre-commit that the repo's own
-# core.hooksPath hides (e.g. a machine-wide secret scan). It must not loop, must not skip a
-# configured global hook silently, and must not chain again when reached through .git/hooks.
+# .githooks/pre-commit and commit-msg hand over to the global core.hooksPath hooks that the repo's own
+# core.hooksPath hides (e.g. a machine-wide secret scan and subject check). They must not loop, must
+# not skip a configured global hook silently, and must not chain again when reached through .git/hooks.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -47,6 +47,22 @@ if out="$(git -C "$repo" commit -qm secret 2>&1)"; then
 fi
 grep -q "global hook: rejected" <<<"$out" || { echo "rejected, but not by the global hook: $out" >&2; exit 1; }
 git -C "$repo" rm -q --cached b.txt; rm "$repo/b.txt"
+
+# 2b. the global commit-msg runs too, gets the message file, and its rejection rejects the commit
+cat > "$HOME/global/commit-msg" <<'HOOK'
+#!/bin/sh
+grep -q BAD_SUBJECT "$1" && { echo "global commit-msg: rejected" >&2; exit 1; }
+echo x >> "$HOME/msg-runs"
+HOOK
+chmod +x "$HOME/global/commit-msg"
+rm -f "$HOME/global-runs"
+echo more >> "$repo/a.txt"
+if out="$(git -C "$repo" commit -qam BAD_SUBJECT 2>&1)"; then
+  echo "global commit-msg was not run: bad subject went through" >&2; exit 1
+fi
+grep -q "global commit-msg: rejected" <<<"$out" || { echo "bad subject: wrong rejection: $out" >&2; exit 1; }
+git -C "$repo" commit -qam good || { echo "good subject rejected" >&2; exit 1; }
+[ "$(wc -l < "$HOME/msg-runs")" -eq 1 ] || { echo "global commit-msg did not run exactly once" >&2; exit 1; }
 
 # 3. the documented alternative: no repo hooksPath, .git/hooks/pre-commit calls .githooks.
 #    global -> .git/hooks -> .githooks must stop there, not exec the global hook again.
@@ -125,4 +141,4 @@ fi
 # 6. no global hooks path: the doc check alone decides
 git config --global --unset core.hooksPath
 git -C "$repo" commit -qam plain || { echo "commit without global hooks failed" >&2; exit 1; }
-echo "PASS dev pre-commit chains to global hook"
+echo "PASS dev pre-commit and commit-msg chain to the global hooks"
