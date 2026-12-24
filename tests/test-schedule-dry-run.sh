@@ -114,7 +114,10 @@ run_dry_run() {
   sb="$(sed -n 's/^dry-run sandbox: \(.*\) (throwaway .*$/\1/p' "$out" | head -1)"
   [ -n "$sb" ] && [ -d "$sb" ] || { tail -40 "$out" >&2; fail "$mode: no sandbox directory reported"; }
 
-  [ -s "$sb/state/ledger.jsonl" ] || fail "$mode: no sandbox ledger"
+  [ -s "$sb/state/ledger.jsonl" ] || {
+    tail -60 "$out" >&2; tail -n 60 "$sb"/logs/*.log >&2 || true
+    fail "$mode: no sandbox ledger"
+  }
   [ -n "$(find "$sb/digests" -name '*.md' 2>/dev/null)" ] || fail "$mode: no sandbox digest"
   [ -n "$(find "$sb/logs" -name '*.log' 2>/dev/null)" ] || fail "$mode: no sandbox launcher log"
 
