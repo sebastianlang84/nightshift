@@ -209,4 +209,46 @@ done
 [ "$(countv "$BR_A-pr-unavailable")" = 0 ] && grep -qE "$BR_A-pr-unavailable +.*-> +skip" "$TMP/harvest-missing.out" \
   || { echo "D: missing commit with a failed PR probe must report skip without a verdict" >&2; exit 1; }
 
+# E) A's history is replaced: a new origin starts from one fresh root commit. The fix commit is still
+#    readable but neither an ancestor of the base nor patch-equal to anything in it, and its branch
+#    is gone. That says nothing about the merge seen earlier, so `merged` must stand (ADR 0052).
+git init -q --bare "$TMP/remoteA2.git"
+git -C "$TMP/repoA" remote rename origin archive 2>/dev/null
+git -C "$TMP/repoA" remote add origin "$TMP/remoteA2.git"
+git -C "$TMP/repoA" branch -q -m main old-main
+git -C "$TMP/repoA" checkout -q --orphan main
+$GC -C "$TMP/repoA" commit -q -m "public release"
+git -C "$TMP/repoA" push -q -u origin main
+ship "$TMP/repoA" "$BR_A-never-merged" "$SHA_A"
+harvest_replaced() {
+  PATH="$TMP/bin:$PATH" STATE_DIR="$TMP/state" LEDGER="$LEDGER" RULEBOOK="$TMP/rulebook.yaml" \
+    bash "$ROOT/bin/harvest.sh" > "$TMP/harvest-replaced.out" 2>&1 \
+    || { echo "E: harvest exited non-zero" >&2; cat "$TMP/harvest-replaced.out" >&2; exit 1; }
+}
+harvest_replaced
+[ "$(lastv "$BR_A")" = merged ] && [ "$(countv "$BR_A")" = 1 ] \
+  || { echo "E: a replaced history turned merged into $(lastv "$BR_A")" >&2; cat "$TMP/harvest-replaced.out" >&2; exit 1; }
+[ "$(lastv "$BR_A-never-merged")" = dropped ] \
+  || { echo "E: a branch never seen merged must still reconcile to dropped" >&2; exit 1; }
+# Nor does the branch still being on origin undo it.
+git -C "$TMP/repoA" push -q origin "$SHA_A:refs/heads/$BR_A"
+harvest_replaced
+[ "$(countv "$BR_A")" = 1 ] || { echo "E: merged became $(lastv "$BR_A") while the branch is on origin" >&2; exit 1; }
+
+# F) Only the fix's own patch proves a merge. The branch also carries an older commit whose equal is
+#    in the base; that one must not vouch for the fix, which never landed.
+git -C "$TMP/repoA" checkout -q -b carrier main
+echo older > "$TMP/repoA/older.txt"; git -C "$TMP/repoA" add older.txt; $GC -C "$TMP/repoA" commit -q -m older
+older="$(git -C "$TMP/repoA" rev-parse HEAD)"
+echo unlanded > "$TMP/repoA/unlanded.txt"; git -C "$TMP/repoA" add unlanded.txt; $GC -C "$TMP/repoA" commit -q -m unlanded
+unlanded="$(git -C "$TMP/repoA" rev-parse HEAD)"
+git -C "$TMP/repoA" checkout -q main
+$GC -C "$TMP/repoA" commit -q --allow-empty -m "main moves"
+$GC -C "$TMP/repoA" cherry-pick "$older" >/dev/null
+git -C "$TMP/repoA" push -q origin main
+ship "$TMP/repoA" "$BR_A-unlanded" "$unlanded"
+harvest_replaced
+[ "$(lastv "$BR_A-unlanded")" = dropped ] \
+  || { echo "F: another commit's patch counted as the fix: $(lastv "$BR_A-unlanded")" >&2; exit 1; }
+
 echo "test-harvest-reconcile: ok"

@@ -89,4 +89,13 @@ run >/dev/null 2>&1
 [ "$(verdict_of nightshift/real)" = merged ] \
   || { echo "real branch flipped on the second harvest" >&2; exit 1; }
 
+# 4. A `merged` the machine once recorded for the empty branch is still corrected: nothing was ever
+#    there to merge, so the rule that a merge once seen stands (ADR 0052) does not protect it.
+jq -nc --arg s "$base_sha" --arg r "$TMP/repo" \
+  '{night:"2026-08-03",item:"i-nightshift/empty",repo:$r,branch:"nightshift/empty",sha:$s,
+    outcome:"verdict",verdict:"merged",source:"reconcile"}' >> "$LEDGER"
+run >/dev/null 2>&1
+[ "$(verdict_of nightshift/empty)" = dropped ] \
+  || { echo "a false merged on the empty branch was not corrected" >&2; exit 1; }
+
 echo "test-harvest-empty-branch: ok"

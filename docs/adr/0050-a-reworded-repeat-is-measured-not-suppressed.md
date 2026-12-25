@@ -20,7 +20,8 @@ ADR found a tenth return among the remaining same-type pairs, so more may be the
 
 A verdict history counts by its first terminal verdict: on 2026-11-19, 69 verdict rows set
 `dropped` without a reason, including items merged weeks before, so the last verdict understates
-merged work. Whether those drops are right is open.
+merged work. Those drops were wrong: all 69 had been merged
+([ADR 0052](0052-a-merge-once-seen-stands.md), 2026-12-25).
 
 - Most pairs are different problems in the same files, for example five different
   `telegram_bot.py` bugs. Ten problems came back: the dropped non-December fiscal facts, the
@@ -57,9 +58,8 @@ marked.**
   different problems for each real repeat.
 - Revisit when a labelled run finds more wasted returns (a duplicate TODO counts as wasted) than
   useful ones, and a signal whose marked findings are at least 80 % real repeats on those labels.
-  If the 2026-11-19 drops are right, the count above is four useful against six wasted and the
-  first condition already holds; the second does not (the anchor marks 8 real repeats among 31
-  findings, about 26 %).
+  Neither holds today: six returns were useful against four wasted, and the anchor marks 8 real
+  repeats among 31 findings, about 26 %.
 
 ## Consequences
 

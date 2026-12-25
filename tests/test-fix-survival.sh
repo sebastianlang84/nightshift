@@ -103,6 +103,15 @@ got() { jq -r --arg i "i-$1" '.items[] | select(.item==$i) | [.state, (.held|tos
   || fail "squashed: not measured on its replay in main"
 [ "$(got mixed)" = "unknown null null" ]        || fail "mixed: $(got mixed)"
 [ -z "$(got undone)" ]                          || fail "a dropped item was measured"
+# A merge taken back by mistake and corrected today keeps its first date (ADR 0052): measured now, not
+# pending for another window.
+for v in "merged $(day 89)" "dropped $(day 60)" "merged $(day 0)"; do
+  printf '{"outcome":"verdict","verdict":"%s","item":"i-corrected","repo":"%s","sha":"%s","ts":"%s"}\n' \
+    "${v% *}" "$R" "$(sha held)" "${v#* }" >> "$TMP/corrected.jsonl"
+done
+python3 "$ROOT/lib/probe_survival.py" --ledger "$TMP/corrected.jsonl" --out "$TMP/corrected.json" --base "$R" main >/dev/null
+[ "$(jq -r '.items[0].state' "$TMP/corrected.json")" = measured ] \
+  || fail "a corrected verdict restarted the window: $(jq -c '.items[0]' "$TMP/corrected.json")"
 jq -e '.repos.repo | .measured==7 and .held==4 and .reverted==2 and .removed==1 and .pending==1 and .unknown==2' "$S" >/dev/null \
   || { jq .repos "$S" >&2; fail "summary counts are wrong"; }
 

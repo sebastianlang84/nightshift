@@ -3,7 +3,8 @@
 #
 # For each `shipped` row it derives merged | open | dropped from git (the ladder in reconcile(),
 # ADR 0016) and appends a `verdict` event only when that changed: append-only and idempotent. It
-# never overwrites a human verdict, except with an objective merge (ADR 0007).
+# never overwrites a human verdict, except with an objective merge (ADR 0007), and never takes back a
+# merge it has seen (ADR 0052).
 # Findings (branch=null) have no sha to reconcile. The freshness probe (lib/probe_findings.py,
 # ADR 0014, ADR 0021) records their state in state/findings-probe.json, a derived snapshot and never
 # a ledger event; `todos` lists them and `close` records the human verdict.
@@ -72,6 +73,7 @@ append_verdict() { # item repo fingerprint branch sha verdict reason [source]
 # Reconcile one shipped branch -> echo "merged|open|dropped|skip<TAB>why" (ADR 0016). `skip` means
 # unknown: an errored or blind probe never produces a terminal verdict, so the last one stays (fail
 # closed). `why` names the evidence and becomes the verdict's reason.
+NO_NIGHTSHIFT_COMMIT="the branch carries no nightshift commit"   # the one drop that corrects a merge
 reconcile() { # repo base branch sha [pr_url]
   local repo="$1" base="$2" branch="$3" sha="$4" pr_url="${5:-}"
   # 1. sha is an ancestor of base (merge commit / fast-forward); holds after the ref is deleted.
@@ -82,15 +84,16 @@ reconcile() { # repo base branch sha [pr_url]
     # Scoped to this rung: a squash/rebase merge is settled by step 2, whoever replayed it.
     if git -C "$repo" cat-file -e "${sha}^{commit}" 2>/dev/null \
        && [ "$(git -C "$repo" log -1 --format=%ae "$sha" 2>/dev/null)" != "$NIGHTSHIFT_COMMIT_EMAIL" ]; then
-      printf 'dropped\tthe branch carries no nightshift commit\n'; return
+      printf 'dropped\t%s\n' "$NO_NIGHTSHIFT_COMMIT"; return
     fi
     printf 'merged\tthe fix commit is in the base\n'; return
   fi
   # 2. the branch's one-commit patch already landed in base (squash / rebase merge, ADR 0011).
   #    Needs the sha as a real local object; a gc'd sha falls through to the PR probe below,
   #    never to 'dropped' on a can't-evaluate. `git cherry` marks a patch-equal commit "- <sha>".
+  #    Only the fix's own line counts, not that of an older commit below it.
   if git -C "$repo" cat-file -e "${sha}^{commit}" 2>/dev/null \
-     && git -C "$repo" cherry "$base" "$sha" 2>/dev/null | grep -q '^- '; then
+     && git -C "$repo" cherry "$base" "$sha" 2>/dev/null | grep -xF -- "- $sha" >/dev/null; then
     printf 'merged\tan equal patch is in the base (squash or rebase merge)\n'; return
   fi
   # 3. authoritative PR state — covers a gc'd sha the local tests could not evaluate. Optional:
@@ -460,6 +463,12 @@ while IFS=$'\x1f' read -r item repo fp branch sha pr_url; do
   esac
   if [ "$held" -eq 1 ] && [ "$now" != merged ]; then
     printf '%-28s %-46s %-8s -> %-8s %s\n' "$(basename "$repo")" "$branch" "${was:-—}" "$was" "(held: human verdict)"
+    continue
+  fi
+  # A merge once seen stands (ADR 0052): its absence from today's base can mean a replaced history or
+  # a reworked fix. Only proof that there was nothing to merge corrects it.
+  if [ "$was" = merged ] && [ "$now" != merged ] && [ "$why" != "$NO_NIGHTSHIFT_COMMIT" ]; then
+    printf '%-28s %-46s %-8s -> %-8s %s\n' "$(basename "$repo")" "$branch" "$was" "$was" "(held: merge seen earlier)"
     continue
   fi
   # 'open' is the implicit default: an undecided branch with no prior verdict writes no row.

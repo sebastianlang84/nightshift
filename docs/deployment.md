@@ -428,7 +428,9 @@ destinations. See the [hook specification](design/hook-spec.md) and [risk analys
   bin/harvest.sh verdict --adopted 'orphan-adopt:<ledger repo path>:<branch>' <verdict>
   ```
   If the adopted item ID also matches a fingerprint, pass `--fingerprint` to select the fingerprint.
-  Harvest reconciles merged and dropped branches automatically on each run.
+  Harvest reconciles merged and dropped branches automatically on each run. A branch once seen as
+  merged stays `merged`, also after its repository's history was replaced; only your own verdict,
+  or proof that the branch never held a nightshift commit, takes it back ([ADR 0052](adr/0052-a-merge-once-seen-stands.md)).
 - **Clear open findings** — the work items nightshift reported but did not fix. A finding has **no
   branch**, so the merge/delete flow above structurally cannot reach it; it is closed from the
   numbered list instead:

@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-07-13
+- Amended by: [ADR 0052](0052-a-merge-once-seen-stands.md) (`dropped` and `open` no longer replace a `merged` seen earlier, unless the branch never held a nightshift commit; a patch match must be the fix commit's own)
 
 ## Context
 

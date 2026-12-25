@@ -61,13 +61,21 @@ def resolve_base_ref(repo: str, configured: str) -> str | None:
 
 
 def merged_items(ledger: str) -> list[dict]:
-    """Latest verdict per item; keep those that are `merged` and carry a sha."""
+    """Latest verdict per item; keep those that are `merged` and carry a sha.
+
+    `ts` is that of the fix's first `merged` verdict: a later correction must not restart the
+    window (ADR 0052).
+    """
     last: dict[tuple, dict] = {}
+    first_seen: dict[tuple, str | None] = {}
     # Unparsable lines are skipped; a line holding a non-object still fails on .get below.
     for row in read_rows_skipping_bad(ledger, strip=False):
         if row.get("outcome") == "verdict" and (key := verdict_item_key(row)):
             last[key] = row
-    return [r for r in last.values() if r.get("verdict") == "merged" and r.get("sha")]
+            if row.get("verdict") == "merged":
+                first_seen.setdefault((key, row.get("sha")), row.get("ts"))
+    return [{**r, "ts": first_seen[key, r["sha"]]} for key, r in last.items()
+            if r.get("verdict") == "merged" and r.get("sha")]
 
 
 def added_ranges(repo: str, sha: str) -> dict[str, list[tuple[int, int]]]:
