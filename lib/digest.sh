@@ -102,8 +102,9 @@ write_digest() { # made open status [advice]
     fi
     # Whether merged fixes held 30 days later (ADR 0043), from the snapshot harvest refreshed at the
     # start of this night. A merge rate counts what the reviewers accepted; this counts what stayed.
+    # A second line follows the fixes that held to the later checkpoints (ADR 0051).
     [ -f "$SURVIVAL_SNAPSHOT" ] && jq -r '
-      [.repos | to_entries[] | select(.value.measured > 0)
+      ([.repos | to_entries[] | select(.value.measured > 0)
         | "\(.key) \(.value.held)/\(.value.measured)"
           + (if .value.reverted > 0 then " (\(.value.reverted) reverted)" else "" end)] as $r
       | ([.repos[] | .removed] | add // 0) as $gone
@@ -111,7 +112,14 @@ write_digest() { # made open status [advice]
       | select(($r | length > 0) or $unk > 0)
       | "- fixes that held \(.window_days) days after merge: \(if $r == [] then "none measured yet" else $r | join(" · ") end)"
           + (if $gone > 0 then " — \($gone) whose code was later removed are not counted" else "" end)
-          + (if $unk > 0 then " — \($unk) not measurable (`harvest.sh survival` says why)" else "" end)
+          + (if $unk > 0 then " — \($unk) not measurable (`harvest.sh survival` says why)" else "" end)),
+      ([(.later // [])[]
+          | [.repos | to_entries[] | select(.value.measured > 0)
+              | "\(.key) \(.value.held)/\(.value.measured)"] as $r
+          | select($r | length > 0)
+          | "after \(.window_days) days \($r | join(" · "))"]
+        | select(length > 0)
+        | "- of the fixes that held, still in place \(join("; "))")
     ' "$SURVIVAL_SNAPSHOT" 2>/dev/null || true
     # Harvest scoreboard (all-time verdicts). The terminal set comes from lib/ledger.py (ADR 0025):
     # resolved/wontfix count as decided, not open; the merge-rate stays merged/(merged+dropped).

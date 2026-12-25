@@ -9,9 +9,10 @@ and used when the decision was made. A source found later never becomes an influ
 decision. A new source is opened before it is cited, and it is named in the ADR as well as here.
 A published result is a reason to test something here, not proof that it holds here.
 
-**No academic paper has a documented influence so far.** A search of the docs, code and commit
-history on 2026-12-25 found no citation of one. Assumptions that sound like research findings are
-listed under [Assumptions without a source](#assumptions-without-a-source).
+**The first academic paper with a documented influence is from 2026-12-25**
+([ADR 0051](adr/0051-fixes-that-held-are-measured-again.md)). A search of the docs, code and commit
+history that day found no earlier citation of one. Assumptions that sound like research findings
+are listed under [Assumptions without a source](#assumptions-without-a-source).
 
 ## Own experiments
 
@@ -47,6 +48,7 @@ Counts from real runs, taken before or while the decision was made. The numbers 
 | [Open Knowledge Format 0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) | A format for linked knowledge files with provenance, trust and lifecycle | [ADR 0029](adr/0029-a-serviced-lens-needs-depth-evidence.md) | The structure checks of the opt-in `knowledge` lens (`lib/knowledge_probe.py`) | Requiring the format: other Markdown gets generic link checks |
 | Tool survey of 2026-07-08 ([prior-art.md](prior-art.md)) | No surveyed tool covered all seven requirements; third-party tools using the subscription outside Claude Code were shut down | [ADR 0002](adr/0002-build-the-brain-borrow-the-body.md), [ADR 0003](adr/0003-subscription-safe-execution.md) | Build only selection and ledger; run only the first-party CLI | A web survey by a language model, partly superseded in December |
 | Market review of 2026-11-25, by another agent ([prior-art.md](prior-art.md#update-2026-12)) | Proposed marking similar findings as duplicates | [ADR 0050](adr/0050-a-reworded-repeat-is-measured-not-suppressed.md) | The question, as a measurement | The proposed marking; the measurement spoke against it |
+| Xia, Miller et al., [arXiv 2607.09902](https://arxiv.org/abs/2607.09902), 182 repositories | Corrections of agent-written code keep coming: 3.5 % of lines after 30 days, 4.6 % after 180 | [ADR 0051](adr/0051-fixes-that-held-are-measured-again.md) | Measuring the fixes that held again after 90 and 180 days | The rate itself: it counts lines in other projects. Our first check found no late loss among 30 fixes at 90 days. |
 
 ## Design reviews by a second model
 
@@ -65,6 +67,8 @@ A result that was judged and changed nothing for now, with what would reopen the
 | Source | What it showed | Decision | Why, and what would reopen it |
 |---|---|---|---|
 | Our lessons pilot, December 2026: 12 older snapshots of three applications, each searched once without and once with lessons condensed from earlier findings ([report](https://github.com/sebastianlang84/agentic-research/blob/main/reports/2026-12-ai-found-no-more-code-defects-with-lessons-from-earlier-runs.pdf)) | 4.92 valid findings per run without lessons, 4.50 with them; 95% interval of the difference −0.84 to 0.01. The judge rejected none; three findings were excluded because of the run date. | No learning step for now, 2026-12-25 | No sign of a benefit, and no proof that lessons are useless: the limit was five findings per run, and 59 of 60 places were already filled without lessons. Both assignments also contained the rules nightshift already passes on. A new test needs known defects and a limit the usual assignment cannot fill. |
+| PROBE, [arXiv 2610.35987](https://arxiv.org/abs/2610.35987): 2,457 later-fixed bugs in 20 repositories | Splitting the search into many passes raised the share of known bugs found from 0.6 to 7.9 % with Sonnet 5. Reports rose from 86 to 3,472, cost from $94 to $421, and the share of reports that matched a known bug fell from 17.4 to 5.8 %. | No split search for now, 2026-12-25 | Findings were not the bottleneck: from 2026-10-28 to 2026-11-21 the ship gate blocked 52 findings, mostly for a red base, and 42 shipped; 8 nights ended at the limit of four branches. [ADR 0041](adr/0041-a-red-base-skips-the-repo.md) now skips red bases. Reopen when nights with green bases regularly end below the branch limit. |
+| Song, [arXiv 2610.01471](https://arxiv.org/abs/2610.01471): 150 planted bugs | One own and one other model found 56.7 %, the own model twice 42.7 %. The mixed pair was not significantly better than the stronger other model twice. | Reviewers unchanged, 2026-12-25 | It does not separate a different model from a better one, so the assumption below stays unproven. A test of our own needs known defects in our repositories. |
 
 The earlier tool for rules from sessions was a different one and was removed because nobody used it
 ([ADR 0035](adr/0035-a-reflection-finding-is-verified-before-it-becomes-a-rule.md)); this pilot did
@@ -82,3 +86,4 @@ These decisions rest on a plausible assumption. No study is cited because none w
   which calls this a hypothesis itself.
 - A fix that survives thirty days was a good fix:
   [ADR 0043](adr/0043-merged-fixes-are-measured-after-thirty-days.md), which calls the measure a proxy.
+  [ADR 0051](adr/0051-fixes-that-held-are-measured-again.md) checks part of it.

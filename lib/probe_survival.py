@@ -19,9 +19,14 @@ as `landed_as`). A fix whose sha is gone, or that landed neither way, is `unknow
 A matured measurement uses a fixed cutoff commit, so it is cached in the snapshot and not
 recomputed.
 
+Fixes that held are measured again LATER days (default 90 and 180) after the verdict (ADR 0051),
+because corrections keep coming after a month. The snapshot keeps these under `later`, one entry per
+window, over the fixes that held at WINDOW only.
+
 Output is a derived snapshot (state/fix-survival.json), like the findings probe beside it.
 
-    probe_survival.py --ledger L --out S [--base REPO REF]... [--window DAYS] [--print]
+    probe_survival.py --ledger L --out S [--base REPO REF]... [--window DAYS] [--later DAYS...]
+                      [--print]
 """
 from __future__ import annotations
 
@@ -35,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 
 from ledger import read_rows_skipping_bad, repo_labels, verdict_item_key
 
+LATER_WINDOWS = (90, 180)
 SCHEMA_VERSION = 3   # 3: a squash-merged fix is found by patch-id; 2: git's own revert line, base
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -208,7 +214,7 @@ def measure(row: dict, base_ref: str | None, window: int, now: datetime) -> dict
     return {**rec, **common, "state": "measured", "held": held}
 
 
-def summarize(items: list[dict]) -> dict:
+def summarize(items: list[dict], labels: dict[str, str]) -> dict:
     by: dict[str, dict] = {}
     for it in items:
         s = by.setdefault(it["repo"],
@@ -222,38 +228,46 @@ def summarize(items: list[dict]) -> dict:
             s["kept"] += it["kept"]
         else:
             s[it["state"]] += 1
-    labels = repo_labels(by)
     return {labels[repo]: counts for repo, counts in by.items()}
 
 
-def probe(ledger: str, out: str, bases: dict[str, str], window: int) -> dict:
+def probe(ledger: str, out: str, bases: dict[str, str], window: int, later: list[int]) -> dict:
     now = datetime.now(timezone.utc)
     cache: dict[tuple, dict] = {}
     try:
         with open(out, encoding="utf-8") as f:
             old = json.load(f)
         if old.get("schema_version") == SCHEMA_VERSION:
-            cache = {(i.get("repo"), i.get("item"), i.get("sha"), i.get("merged_seen"), i.get("base")): i
-                     for i in old.get("items", [])
-                     if (i.get("state") in ("measured", "removed") or i.get("why") == NO_PATCH)
-                     and i.get("window_days") == window}
+            old_items = old.get("items", []) + [i for w in old.get("later", []) for i in w["items"]]
+            cache = {(i.get("window_days"), i.get("repo"), i.get("item"), i.get("sha"),
+                      i.get("merged_seen"), i.get("base")): i
+                     for i in old_items
+                     if i.get("state") in ("measured", "removed") or i.get("why") == NO_PATCH}
     except (OSError, ValueError):
         pass
     refs: dict[str, str | None] = {}
-    items = []
-    for row in merged_items(ledger):
+
+    def outcome(row: dict, days: int) -> dict:
         repo = row["repo"]
         if repo not in refs:
             refs[repo] = resolve_base_ref(repo, bases[repo]) if repo in bases else None
         # A measurement depends on the fix commit and cutoff, so old snapshots without a
         # branch can be reused when the repository, verdict and current base all match.
-        hit = cache.get((repo, row["item"], row["sha"], row.get("ts"), refs[repo]))
+        hit = cache.get((days, repo, row["item"], row["sha"], row.get("ts"), refs[repo]))
         if hit and refs[repo]:
-            items.append({**hit, "branch": row.get("branch"), "fingerprint": row.get("fingerprint")})
-            continue
-        items.append(measure(row, refs[repo], window, now))
+            return {**hit, "branch": row.get("branch"), "fingerprint": row.get("fingerprint")}
+        return measure(row, refs[repo], days, now)
+
+    rows = merged_items(ledger)
+    items = [outcome(row, window) for row in rows]
+    held = [row for row, item in zip(rows, items) if item.get("held")]
+    labels = repo_labels({row["repo"] for row in rows})
+    rechecks = []
+    for days in later:
+        again = [outcome(row, days) for row in held]
+        rechecks.append({"window_days": days, "repos": summarize(again, labels), "items": again})
     snap = {"schema_version": SCHEMA_VERSION, "generated": now.isoformat(), "window_days": window,
-            "repos": summarize(items), "items": items}
+            "repos": summarize(items, labels), "items": items, "later": rechecks}
     tmp = out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(snap, f, indent=1)
@@ -268,14 +282,20 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--base", nargs=2, action="append", default=[], metavar=("REPO", "REF"))
     ap.add_argument("--window", type=int, default=30)
+    ap.add_argument("--later", type=int, nargs="*", default=list(LATER_WINDOWS), metavar="DAYS")
     ap.add_argument("--print", action="store_true")
     a = ap.parse_args(argv)
-    snap = probe(a.ledger, a.out, {r: ref for r, ref in a.base}, a.window)
+    snap = probe(a.ledger, a.out, {r: ref for r, ref in a.base}, a.window, a.later)
     if a.print:
         for repo, s in sorted(snap["repos"].items()):
             print(f"{repo}\theld {s['held']}/{s['measured']}\treverted {s['reverted']}"
                   f"\tlines kept {s['kept']}/{s['added']}\tcode removed {s['removed']}"
                   f"\tpending {s['pending']}\tunknown {s['unknown']}")
+        for w in snap["later"]:
+            for repo, s in sorted(w["repos"].items()):
+                print(f"{repo}\tof those, held after {w['window_days']} days {s['held']}/{s['measured']}"
+                      f"\treverted {s['reverted']}\tcode removed {s['removed']}"
+                      f"\tpending {s['pending']}\tunknown {s['unknown']}")
     return 0
 
 

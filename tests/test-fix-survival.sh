@@ -14,6 +14,7 @@ unset GIT_CONFIG_COUNT
 #   renamed   file moved unchanged in time        -> held (the lines moved with it)
 #   unmerged  its merge commit reverted (-m 1)    -> reverted
 #   squashed  replayed on main as a new commit    -> held, measured on the replay (patch-id)
+#   (late is held at 30 days and lost at the later checkpoint of ADR 0051)
 #   mixed     squashed together with other lines  -> unknown (no equal patch in the base)
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -105,6 +106,21 @@ got() { jq -r --arg i "i-$1" '.items[] | select(.item==$i) | [.state, (.held|tos
 jq -e '.repos.repo | .measured==7 and .held==4 and .reverted==2 and .removed==1 and .pending==1 and .unknown==2' "$S" >/dev/null \
   || { jq .repos "$S" >&2; fail "summary counts are wrong"; }
 
+# The fixes that held are followed to the later checkpoints (ADR 0051), and only those.
+jq -e '[.later[].window_days] == [90, 180] and all(.later[]; .repos.repo.pending == 4 and .repos.repo.measured == 0)' \
+  "$S" >/dev/null || fail "default later checkpoints: $(jq -c '[.later[] | {window_days, repos}]' "$S")"
+python3 "$ROOT/lib/probe_survival.py" --ledger "$L" --out "$S" --base "$R" main --later 85 >/dev/null
+later() { jq -r --arg i "i-$1" '.later[0].items[] | select(.item==$i) | "\(.state) \(.held)"' "$S"; }
+[ "$(later held)" = "measured true" ]  || fail "held at 85 days: $(later held)"
+[ "$(later late)" = "measured false" ] || fail "late at 85 days: $(later late)"
+[ -z "$(later reworked)" ]             || fail "a fix that did not hold was followed further"
+[ "$(got late)" = "measured true false" ] || fail "the later checkpoint changed the 30-day result"
+jq -e '.later[0].repos.repo | .measured==4 and .held==3' "$S" >/dev/null || fail "later summary counts are wrong"
+jq '(.later[0].items[] | select(.item=="i-late")) += {marker: 1}' "$S" > "$S.m" && mv "$S.m" "$S"
+python3 "$ROOT/lib/probe_survival.py" --ledger "$L" --out "$S" --base "$R" main --later 85 >/dev/null
+jq -e '.later[0].items[] | select(.item=="i-late") | .marker == 1' "$S" >/dev/null \
+  || fail "a matured later measurement was recomputed"
+
 # A matured measurement is cached: rewriting history after it does not change it.
 cutoff="$(jq -r '.items[] | select(.item=="i-held") | .cutoff' "$S")"
 printf 'x\n' > "$R/held.txt"; commit 1 "wipe held"
@@ -127,6 +143,10 @@ z='"held":0,"reverted":0,"removed":0'
   = "- fixes that held 30 days after merge: a 1/2 — 1 not measurable (\`harvest.sh survival\` says why)" ] \
   || fail "digest line with measured and unknown"
 [ -z "$(line '{"window_days":30,"repos":{"a":{"measured":0,'"$z"',"unknown":0}}}')" ] || fail "digest line without data"
+
+[ "$(line '{"window_days":30,"repos":{"a":{"measured":2,"held":2,"reverted":0,"removed":0,"unknown":0}},"later":[{"window_days":90,"repos":{"a":{"measured":2,"held":1}}},{"window_days":180,"repos":{"a":{"measured":0,"held":0}}}]}')" \
+  = "- fixes that held 30 days after merge: a 2/2
+- of the fixes that held, still in place after 90 days a 1/2" ] || fail "digest line for later checkpoints"
 
 # A repo outside the rulebook is unknown, never guessed.
 python3 "$ROOT/lib/probe_survival.py" --ledger "$L" --out "$TMP/none.json" >/dev/null

@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-18
 - Touches: [ADR 0040](0040-optional-external-merge-job.md) (optional external merge job) · [ADR 0021](0021-closing-open-findings.md) (derived snapshots beside the ledger)
+- Extended by: [ADR 0051](0051-fixes-that-held-are-measured-again.md) (the fixes that held are measured again after 90 and 180 days)
 
 ## Context
 
