@@ -58,6 +58,18 @@ public release, so a reader of this repository cannot check them.
 | Two reviews of the first design, 2026-07-08 | [ADR 0004](adr/0004-v1-scope-branch-isolated-steward.md), [hook-spec.md](design/hook-spec.md) | Dropping agent-planned chains and parallel runs; a cap on open branches; a mechanical check that only `nightshift/*` is pushed |
 | Review of the first draft, 2026-07-19 | [ADR 0017](adr/0017-warn-on-state-remote-incoherence.md) | Abort instead of a warning nobody reads |
 
+## Examined, not adopted
+
+A result that was judged and changed nothing for now, with what would reopen the question.
+
+| Source | What it showed | Decision | Why, and what would reopen it |
+|---|---|---|---|
+| Our lessons pilot, December 2026: 12 older snapshots of three applications, each searched once without and once with lessons condensed from earlier findings ([report](https://github.com/sebastianlang84/agentic-research/blob/main/reports/2026-12-ai-found-no-more-code-defects-with-lessons-from-earlier-runs.pdf)) | 4.92 valid findings per run without lessons, 4.50 with them; 95% interval of the difference −0.84 to 0.01. The judge rejected none; three findings were excluded because of the run date. | No learning step for now, 2026-12-25 | No sign of a benefit, and no proof that lessons are useless: the limit was five findings per run, and 59 of 60 places were already filled without lessons. Both assignments also contained the rules nightshift already passes on. A new test needs known defects and a limit the usual assignment cannot fill. |
+
+The earlier tool for rules from sessions was a different one and was removed because nobody used it
+([ADR 0035](adr/0035-a-reflection-finding-is-verified-before-it-becomes-a-rule.md)); this pilot did
+not influence that decision.
+
 ## Assumptions without a source
 
 These decisions rest on a plausible assumption. No study is cited because none was used.
