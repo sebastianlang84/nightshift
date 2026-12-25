@@ -136,7 +136,7 @@ python3 lib/check_docs.py .
 Tests use local fixtures and mock agents. Sandbox tests report skips if the host cannot create
 the required namespaces. Live public egress checks require `NIGHTSHIFT_TEST_LIVE_NETWORK=1`.
 See [CONTEXT.md](CONTEXT.md) for architecture, [AGENTS.md](AGENTS.md) for contributor guidance,
-and [ADRs](docs/adr/) for design decisions.
+[ADRs](docs/adr/) for design decisions, and [influences](docs/influences.md) for the evidence behind them.
 
 ## License
 

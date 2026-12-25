@@ -10,7 +10,8 @@ covers all 7 requirements. The capabilities split cleanly:
 
 - **Solved and borrowable:** review/fix quality (Qodo PR-Agent, Sweep, OpenHands), the budget/test
   gate (MartinLoop), the DIY overnight runtime (Ralph-loop on `claude -p`), multi-repo scheduling
-  patterns (Aeon, Renovate), and repo-scoring heuristics (oss-autopilot).
+  patterns (Aeon, Renovate), and repo-scoring heuristics (oss-autopilot). What was adopted from
+  them in the end is in [influences.md](../influences.md#external-work).
 - **Unsolved by anyone as a product:** cross-repo **self-prioritization** ("scan N of my repos,
   score candidate work, pick what's due") plus a **dedicated ledger** that makes progress *across
   nights* instead of repeating. Every review bot is PR-triggered; every coding agent is task-driven.

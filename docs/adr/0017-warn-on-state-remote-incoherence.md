@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-07-19
 - Supersedes the initial warning-only draft of this ADR.
+- Influence: an adversarial review by a second model on 2026-07-19 rejected that draft
+  ([influences.md](../influences.md#design-reviews-by-a-second-model))
 
 ## Context
 

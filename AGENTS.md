@@ -8,6 +8,8 @@ Operations are documented in [docs/deployment.md](docs/deployment.md).
 - `bin/nightshift.sh`: orchestration; `lib/adapters.sh`: agent adapters.
 - `lib/sandbox.sh`: test execution and worktree safety; `lib/digest.sh`: reporting.
 - `prompts/`: stage and dimension prompts.
+- `docs/influences.md`: studies, measurements and external work behind decisions. When one shapes a
+  decision, name it in the ADR and there; never add one afterwards.
 - `docs/adr/`: decisions; `docs/design/`: implemented and explicitly labeled proposed designs.
 
 ## Verification

@@ -6,7 +6,7 @@
 ## Context
 
 A core goal (requirement #7) is to run on the user's own coding subscription (Claude Code / Codex),
-not a separate metered API bill. The prior-art survey surfaced a hard reality: in 2026 Anthropic
+not a separate metered API bill. The [prior-art survey](../prior-art.md#tos-constraint-affects-design) surfaced a hard reality: in 2026 Anthropic
 actively shut down third-party tools that tapped the subscription quota *outside* Claude Code.
 Routing a subscription token through a custom API client is the move that gets broken — and is a
 terms-of-service risk.

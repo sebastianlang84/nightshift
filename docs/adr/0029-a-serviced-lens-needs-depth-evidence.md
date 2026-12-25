@@ -29,7 +29,7 @@ surfaces, and a five-class invariant matrix. Code lenses use:
 
 The opt-in `knowledge` lens replaces those classes with canonicality, consistency, routing,
 provenance/trust, and lifecycle/freshness. Before Explore, `lib/knowledge_probe.py` produces a
-deterministic OKF-v0.2/Markdown graph report without executing target-repo code. The report grounds
+deterministic [OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md)/Markdown graph report without executing target-repo code. The report grounds
 structural claims; semantic redundancy and contradiction still require the model to trace the corpus.
 
 `lib/validate_explore.py` enforces the receipt before `considered`, the dimension scan marker, or an

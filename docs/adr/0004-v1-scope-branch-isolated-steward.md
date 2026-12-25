@@ -10,6 +10,11 @@ parallel planning, or automatic trust promotion. Isolated branches let the opera
 reject work without changing the base branch. Branch isolation alone does not protect secrets
 that could leave the host when a branch is pushed.
 
+Two design reviews by a second model on 2026-07-08 led to dropping agent-planned chains and
+parallel runs, to the cap on open branches, and to checking pushed refs mechanically. The fresh
+agent call per stage follows the Ralph-loop pattern ([ADR 0002](0002-build-the-brain-borrow-the-body.md)).
+Sources: [influences.md](../influences.md).
+
 ## Decision
 
 - The runner produces `nightshift/*` branches and never merges. PR creation is optional and off

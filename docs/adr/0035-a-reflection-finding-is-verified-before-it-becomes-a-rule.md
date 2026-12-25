@@ -11,6 +11,14 @@ reverse a quotation, omit a qualifying clause, attribute an event to the wrong s
 an unread session for one it examined and found unremarkable. A plausible report is insufficient
 evidence for changing future agent behavior.
 
+A prototype on 2026-09-16 reflected on one day of sessions and produced seven findings. A reviewer
+from another vendor raised 24 objections; eight were checked against the transcripts and all eight
+held. One finding quoted the opposite of what its source said. Another recommended addressing
+sessions through `ListAgents`, although the quoted passage went on to say that this fails too. The
+model that had written the report then checked quotes as a reviewer; all six examined were correct.
+These are two runs over one day, so the counts are observations, and the private material is not in
+the repository.
+
 Literal citation checks can reject nonexistent quotations and invalid ordering claims. They
 cannot establish that a real quote supports the proposed conclusion. Generation, mechanical
 citation checking, and contextual judgment therefore need separate stages. The final application

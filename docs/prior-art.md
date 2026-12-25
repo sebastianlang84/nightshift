@@ -5,6 +5,8 @@ Survey done 2026-07-08 (LLM web research). Scored against the 7 requirements bel
 [Update 2026-12](#update-2026-12). The July sections are kept as written and marked where
 superseded; only the Routines table row was rescored in place.
 
+What nightshift took from these tools, and what else shaped it: [influences.md](influences.md).
+
 ## The 7 requirements
 
 1. Runs unattended on a schedule (nightly), no human watching.
