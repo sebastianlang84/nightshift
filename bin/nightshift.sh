@@ -2243,6 +2243,9 @@ main() {
     # was shipped. Only shipping keeps the multi-pass loop alive: shipped work is bounded by the
     # branch caps, whereas a nondeterministic Findings-only repo could surface new findings forever.
     progress=0; ship_progress=0
+    # The checks above cleared this pass to run, so the last pass's stop no longer holds: a merge in
+    # between frees a slot, and a stale `backpressure` would cut this queue short.
+    stop_reason=ok
   # Read the queue up front: no subprocess may inherit (and drain) it through stdin or an fd.
   mapfile -t queue < <(select_order)
   for row in ${queue[@]+"${queue[@]}"}; do
