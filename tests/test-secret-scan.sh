@@ -21,6 +21,7 @@ G=(-c user.name=test -c user.email=test@localhost)
 key="AKIA$(printf 'Q%.0s' {1..16})"
 gh="ghp_$(printf 'a%.0s' {1..36})"
 goog="AIza$(printf 'b%.0s' {1..34})-"
+tg="$(printf '1%.0s' {1..10}):AA$(printf 'c%.0s' {1..33})"
 
 # --- the scanner on its own: each case is one commit on top of a "pushed" base ---
 U="$TMP/unit"
@@ -35,7 +36,7 @@ case_commit() { # message -> commits the working tree and prints the scanner's o
   git -C "$U" reset -q --hard origin/main
   return "$rc"
 }
-expect_hit() { [[ "$out" == *"$1"* ]] || fail "$2: got '$out'"; [[ "$out" != *"$key"* && "$out" != *"$gh"* && "$out" != *"$goog"* ]] || fail "$2: printed the secret"; }
+expect_hit() { [[ "$out" == *"$1"* ]] || fail "$2: got '$out'"; [[ "$out" != *"$key"* && "$out" != *"$gh"* && "$out" != *"$goog"* && "$out" != *"$tg"* ]] || fail "$2: printed the secret"; }
 
 printf 'one\nnew %s\ntwo\nold %s\n' "$key" "$gh" > "$U/f"
 case_commit fix && fail "an added AWS key passed"; expect_hit " f:2 AWS access key id" "added key"
@@ -52,6 +53,12 @@ printf 'x\f%s\ny\r%s\n' "$key" "$key" > "$U/g"
 case_commit fix && fail "a key after a form feed passed"; [ "$(grep -c "g:" <<<"$out")" = 2 ] || fail "form feed or CR: $out"
 printf 'k = "%s"\n' "$goog" > "$U/g"
 case_commit fix && fail "a Google key ending in - passed"; expect_hit "g:1 Google API key" "google"
+printf 'token = "%s"\n' "$tg" > "$U/g"
+case_commit fix && fail "a Telegram token passed"; expect_hit "g:1 Telegram bot token" "telegram"
+printf 'curl https://api.telegram.org/bot%s/getMe\n' "$tg" > "$U/g"
+case_commit fix && fail "a Telegram token in a Bot API URL passed"; expect_hit "g:1 Telegram bot token" "telegram url"
+printf 'id 1%s\n' "$tg" > "$U/g"
+case_commit fix || fail "a longer number before :AA counted as a Telegram token: $out"
 printf 'x\n' > "$U/notes-$gh.md"
 case_commit fix && fail "a token in a path passed"; expect_hit "(path of file 1) GitHub token" "path"
 printf -- '-----BEGIN OPENSSH %s KEY-----\n' PRIVATE > "$U/g"
