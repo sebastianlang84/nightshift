@@ -124,6 +124,18 @@ case "$cmd" in
         "$NIGHTSHIFT_HOME/bin/nightshift-cron.sh"
 
     echo
+    # The launcher exits 0 for a night that skipped its only repo (a ship gate that cannot start, say).
+    # The sandbox plants fixable typos, so only a pushed branch proves the whole path ran.
+    pushed="$(git -C "$SB/remote.git" for-each-ref --format='%(refname)' refs/heads/nightshift/)" || pushed=""
+    if [ -z "$pushed" ]; then
+      {
+        echo "FAIL: the dry-run pushed no branch to its sandbox remote — a real night on this host may ship nothing either"
+        grep -hF -- '- **Blocked: ' "$SB/digests/"*.md 2>/dev/null || true
+        echo "digest: $SB/digests/  launcher log: $SB/logs/"
+        echo "discard with: rm -rf $SB"
+      } >&2
+      exit 1
+    fi
     echo "dry-run ok — digest: $SB/digests/  launcher log: $SB/logs/"
     echo "nothing was written under $NIGHTSHIFT_HOME; discard with: rm -rf $SB"
     ;;

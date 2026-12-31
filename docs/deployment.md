@@ -95,7 +95,8 @@ ledgers diverge silently: duplicate branches, broken caps and rotation). See
    [ADR 0015](adr/0015-recon-reprioritizes-never-excludes.md) exclusion window would later read as a
    lens having been reviewed, no overwritten digest, and no mock-authored branch on a real `origin`.
    Your own `rulebook.yaml` is not read by the run; it is parsed read-only first, so a malformed one
-   still fails the dry-run rather than waiting for 04:00. The sandbox path is printed — inspect its
+   still fails the dry-run rather than waiting for 04:00. It also fails if no branch reached the
+   sandbox remote, for example because the ship gate cannot start. The sandbox path is printed — inspect its
    digest, then `rm -rf` it. To validate a managed repository's `test_cmd`, follow
    [Check a target repository's gate](#check-a-target-repositorys-gate).
 

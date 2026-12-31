@@ -143,6 +143,23 @@ EOF
 run_dry_run legacy BASH_ENV="$TMP/nightly-env" \
   NIGHTSHIFT_BRANCH_REVIEW=1
 
+# A host whose ship gate cannot start skips the repo and the launcher still exits 0; the dry-run must
+# fail and name the block. The stub shadows bwrap only inside the isolated run: it is first on the
+# launcher's PATH, and exits before a child runs, as bwrap does without unprivileged user namespaces.
+rm -f "$shadow/bwrap"
+printf '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' > "$shadow/bwrap"
+chmod +x "$shadow/bwrap"
+rc=0
+"${isolated[@]}" env -i HOME="$TMP/home" PATH="$TMP/bin:$system_path" TMPDIR="$TMP" \
+  PROVIDER_ATTEMPTS="$TMP/nogate.provider-attempts" \
+  bash "$ROOT/bin/schedule.sh" dry-run >"$TMP/nogate.out" 2>"$TMP/nogate.err" || rc=$?
+nogate_fail() { tail -n 40 "$TMP/nogate.out" "$TMP/nogate.err" >&2; fail "no gate: $*"; }
+grep -q 'could not START its sandbox' "$TMP/nogate.out" || nogate_fail "the gate was not blocked, so this case proves nothing"
+[ "$rc" -eq 1 ] || nogate_fail "dry-run exited $rc, expected 1"
+! grep -q 'dry-run ok' "$TMP/nogate.out" || nogate_fail "dry-run reported ok"
+grep -q '^FAIL: the dry-run pushed no branch' "$TMP/nogate.err" || nogate_fail "no failure message on stderr"
+grep -qF 'Blocked: target' "$TMP/nogate.err" || nogate_fail "the digest's Blocked line is not on stderr"
+
 # The whole point: nothing under NIGHTSHIFT_HOME moved.
 [ "$(sig)" = "$before" ] || {
   diff <(printf '%s\n' "$before") <(sig) >&2 || true
